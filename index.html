@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <meta name="theme-color" content="#101714" />
+  <title>MOSQUITO SURVIVAL — Dhaka Edition</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="game"></div>
+  <div class="grain"></div>
+  <div id="smokeOverlay"></div>
+  <div id="damageOverlay"></div>
+
+  <div id="loading">Building Dhaka streets &amp; loading Bengali typography…</div>
+
+  <!-- Full-Screen Intro Story Video Overlay (Launch & Replay) -->
+  <section id="introVideoOverlay" class="intro-overlay" style="display:flex">
+    <video id="introVideo" src="./assets/intro_story.mp4.mp4" playsinline preload="auto"></video>
+    <div class="intro-vignette"></div>
+    <button id="introUnmuteBtn" class="intro-unmute-btn" type="button" style="display:none">🔊 Click for Sound</button>
+    <div id="introSubtitle" class="intro-subtitle">একসময় ঢাকার রাস্তার পাশের ময়লার স্তূপে আমার ছোট্ট সংসার ছিল...</div>
+    <button id="introSkipBtn" class="intro-skip-btn" type="button">Skip Intro ⏭</button>
+  </section>
+
+  <!-- Start Menu -->
+  <section id="menu" class="screen" style="display:none">
+    <img class="menu-cover-bg" src="./assets/swarm_dhaka.jpg.jpg" alt="Mosquito Survival Dhaka Swarm Cover Art" />
+    <div class="menu-cover-vignette"></div>
+    <div class="menu-card">
+      <div class="menu-header-row">
+        <div>
+          <div class="eyebrow">A tiny terror • A very big city</div>
+          <div class="title">MOSQUITO<br><span>SURVIVAL</span></div>
+          <div class="eyebrow" style="color:#d8e5cf;letter-spacing:.31em">DHAKA EDITION</div>
+        </div>
+        <div class="wallet-col">
+          <div class="bp-pill">🩸 <b id="bpBalance">0</b> <span>BP</span></div>
+          <div class="endless-pill" id="endlessBestBadge">Endless Best: 00:00 · 0 pts</div>
+        </div>
+      </div>
+
+      <p class="subtitle">
+        Soar through golden-hour Dhaka streets and monsoon rooftops. Troll Uncle &amp; Aunty with ear-buzzes, grab one-tap blood bites, unlock mosquito skins &amp; upgrades, and lay eggs in stagnant water.
+      </p>
+      <div class="rule"></div>
+
+      <div class="menu-grid">
+        <div class="field">
+          <label for="levelSelect">Mission / Dhaka Location</label>
+          <select id="levelSelect">
+            <option value="1">01 — Dhaka Sunset Rooftop &amp; Lush Trees (Easy)</option>
+            <option value="2">02 — Footpath Fuchka Cart &amp; Green CNG (Normal)</option>
+            <option value="3">03 — Load-Shedding Park Walkway &amp; Generator (Medium)</option>
+            <option value="4">04 — Old Dhaka Haji Nanna Biriyani Goli (Hard)</option>
+            <option value="5">05 — Farmgate Metro Rail &amp; Rainy Overbridge (Boss · Expert)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="modeSelect">Game Mode</label>
+          <select id="modeSelect">
+            <option value="solo">Survival Story — vs AI Uncle</option>
+            <option value="endless">Endless Survival — Dhaka Chaos</option>
+            <option value="versus">1v1 Local</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="menu-cta-row">
+        <button id="playBtn" class="primary">▶ &nbsp; Play now</button>
+        <button id="shopBtn" class="shop-open-btn">🦟 &nbsp; Upgrades &amp; Skins</button>
+        <button id="watchIntroBtn" class="shop-open-btn" type="button">🎬 &nbsp; Watch Story Intro</button>
+        <button id="watchFinaleBtn" class="finale-open-btn" style="display:none">🎬 &nbsp; Watch Swarm Finale</button>
+      </div>
+
+      <div class="controls">
+        <div class="control"><b>W A S D</b><small>Fly forward, back and strafe</small></div>
+        <div class="control"><b>SPACE / CTRL or C</b><small>Ascend / descend &amp; land</small></div>
+        <div class="control"><b>SHIFT</b><small>Quick dash (uses stamina)</small></div>
+        <div class="control"><b>Right-Click (or E)</b><small>One-tap bite / lay eggs</small></div>
+        <div class="control"><b>Hover Ear (0.85m)</b><small>1.5s Bzzzz troll self-slap (+25 BP)</small></div>
+        <div class="control"><b>1v1 P2 (Uncle)</b><small>Arrows move · Enter/R-Shift swat · R-Ctrl clean</small></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Upgrades & Unlockable Skins Shop Drawer -->
+  <section id="shopOverlay" class="screen shop-backdrop" style="display:none">
+    <div class="shop-card">
+      <div class="shop-head">
+        <div>
+          <div class="eyebrow">LABORATORY &amp; MORPHOLOGY</div>
+          <h2>Mosquito Upgrades &amp; Skins</h2>
+        </div>
+        <div class="shop-right">
+          <div class="bp-pill">🩸 <b id="shopBp">0</b> <span>BP</span></div>
+          <button id="shopCloseBtn" class="secondary">✕ Close</button>
+        </div>
+      </div>
+
+      <div class="shop-columns">
+        <div>
+          <h3 class="shop-sub">Genetic Upgrades (Tier 0–3)</h3>
+          <div id="upgradeList" class="shop-list"></div>
+        </div>
+        <div>
+          <h3 class="shop-sub">Unlockable Skins (Live 3D Preview)</h3>
+          <div id="skinList" class="shop-list"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- In-Game HUD -->
+  <div id="hud">
+    <div id="bubbleLayer"></div>
+
+    <div id="splitOverlay">
+      <div class="split-divider"></div>
+      <div class="split-badge p1">P1 · MOSQUITO</div>
+      <div class="split-badge p2">P2 · UNCLE</div>
+    </div>
+
+    <div class="hud-top">
+      <div class="brand-chip">MOSQUITO SURVIVAL <span style="color:#a8e063">/ DHAKA</span></div>
+      <div class="objective" id="objective">MISSION: Bite exposed skin, then lay eggs in a water pot.</div>
+      <div class="hud-top-right">
+        <div class="endless-chip" id="endlessBadge" style="display:none">WAVE 1 · 0 PTS</div>
+        <button id="muteBtn" class="mute-btn" type="button" title="Toggle Audio">🔊</button>
+        <div class="timer-chip" id="timer">03:30</div>
+      </div>
+    </div>
+
+    <label class="sensitivity-control" for="sensitivity" title="Press ESC to pause and release cursor">
+      <span>Mouse Sensitivity</span>
+      <input id="sensitivity" type="range" min="0.001" max="0.010" step="0.0005" value="0.003" aria-label="Mouse look sensitivity" />
+      <output id="sensitivityValue" for="sensitivity">0.003</output>
+    </label>
+
+    <div class="stat-panel">
+      <div class="statbox">
+        <div class="statline"><span>Health</span><span id="hpText">100%</span></div>
+        <div class="bar"><div class="fill hp" id="hpBar"></div></div>
+      </div>
+      <div class="statbox">
+        <div class="statline"><span>Energy · Landed to Recharge</span><span id="energyText">100%</span></div>
+        <div class="bar"><div class="fill energy" id="energyBar"></div></div>
+      </div>
+      <div class="statbox">
+        <div class="statline"><span>Blood / Bites</span><span id="bloodText">0%</span></div>
+        <div class="bar"><div class="fill blood" id="bloodBar"></div></div>
+      </div>
+    </div>
+
+    <div id="crosshair">
+      <svg class="crosshair-svg" viewBox="0 0 54 54" aria-hidden="true">
+        <circle class="ring-bg" cx="27" cy="27" r="18"></circle>
+        <circle id="crosshairRing" cx="27" cy="27" r="18"></circle>
+        <circle id="trollRing" cx="27" cy="27" r="24"></circle>
+      </svg>
+      <div class="crosshair-dot"></div>
+    </div>
+    <div id="actionPrompt">Right-Click to Bite!</div>
+
+    <div id="toast"></div>
+    <div class="hint" id="hint">WASD fly · Space/C up/down · Shift dash · Right-Click (or E) — One-tap bite / lay eggs</div>
+
+    <div id="mobile">
+      <div class="stick" id="stick"><div class="nub" id="nub"></div></div>
+      <div class="touch-actions">
+        <button data-hold="up">UP</button>
+        <button data-hold="down">DOWN</button>
+        <button data-hold="dash">DASH</button>
+        <button data-hold="bite">BITE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Overlay (ESC) -->
+  <section id="pause" class="screen" style="display:none">
+    <div class="pause-card">
+      <div class="eyebrow">PAUSED</div>
+      <h2>Flight Paused</h2>
+      <p>Adjust mouse sensitivity or resume your Dhaka survival.</p>
+
+      <label class="pause-sens" for="pauseSensitivity">
+        <span>Mouse Sensitivity</span>
+        <input id="pauseSensitivity" type="range" min="0.001" max="0.010" step="0.0005" value="0.003" />
+        <output id="pauseSensitivityValue" for="pauseSensitivity">0.003</output>
+      </label>
+
+      <div class="pause-actions">
+        <button id="resumeBtn" class="primary" style="margin:0">Resume Flight</button>
+        <button id="pauseRestartBtn" class="secondary">Restart Match</button>
+        <button id="pauseMenuBtn" class="secondary">Main Menu</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- DHAKA LIVE • BREAKING NEWS Cutscene (Winning Levels 1-4) -->
+  <section id="newsScreen" class="screen news-backdrop" style="display:none">
+    <div class="news-studio-card">
+      <div class="news-header-bar">
+        <div class="news-channel-title">DHAKA LIVE • BREAKING NEWS</div>
+        <div class="news-live-badge"><i class="live-dot"></i> ঢাকা লাইভ • সরাসরি</div>
+      </div>
+      <div class="news-tv-frame">
+        <img id="newsArtwork" src="./assets/hospital_veranda.jpg.jpg" alt="Dhaka Hospital Broadcast Footage" />
+        <div class="news-corner-tag">DHAKA HEALTH MONITOR</div>
+        <div class="news-ticker-bar">
+          <div class="news-ticker-label">BREAKING NEWS</div>
+          <div class="news-ticker-viewport">
+            <div id="newsTickerTrack" class="news-ticker-track"></div>
+          </div>
+        </div>
+      </div>
+      <p id="newsHeadlineStatic" class="news-static-caption"></p>
+      <div class="news-actions">
+        <button id="newsContinueBtn" class="secondary">Continue (Mission Report)</button>
+        <button id="newsNextBtn" class="primary" style="margin:0">Next Level ▶</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Level 05 Pre-Mission CITY CORPORATION BOSS ALERT -->
+  <section id="bossAlert" class="screen boss-backdrop" style="display:none">
+    <div class="boss-card">
+      <div class="boss-badge">CITY CORPORATION BOSS ALERT</div>
+      <h2>⚠️ জরুরি সতর্কতা: সিটি কর্পোরেশন ফগিং স্কোয়াড মাঠে নেমেছে!</h2>
+      <div class="boss-art-frame">
+        <img src="./assets/fogging_boss.jpg.jpg" alt="City Corporation Fogging Squad Boss" />
+      </div>
+      <p class="boss-subtitle">বিষাক্ত ফগিং ধোঁয়া এবং ইলেকট্রিক র‍্যাকেট থেকে বেঁচে ৪টি স্থানে ডিম পাড়ুন!</p>
+      <div class="boss-actions">
+        <button id="bossStartBtn" class="primary boss-start-btn" style="margin:0">উড়ে যান (START MISSION)</button>
+      </div>
+      <div class="boss-hint">Press SPACE or ENTER to start mission</div>
+    </div>
+  </section>
+
+  <!-- Result Modal -->
+  <section id="result" class="screen" style="display:none">
+    <div class="result-card">
+      <div class="eyebrow" id="resultTag">MISSION REPORT</div>
+      <h2 id="resultTitle">Mission complete</h2>
+      <p id="resultCopy"></p>
+      <div class="bp-earned" id="bpEarnedBanner">🩸 +0 Blood Points Earned</div>
+      <div id="victoryPosterWrap" class="victory-poster-wrap" style="display:none">
+        <div class="victory-poster-frame">
+          <img class="victory-poster-img" src="./assets/swarm_dhaka.jpg.jpg" alt="Dhaka Conquered Victory Poster" />
+          <div class="victory-gold-badge">MISSION COMPLETE — DHAKA CONQUERED!</div>
+        </div>
+        <div id="victoryPosterCaption" class="victory-poster-caption"></div>
+      </div>
+      <div class="result-stats" id="resultStats"></div>
+      <div class="awareness">
+        <b>ডেঙ্গু সচেতনতা বার্তা</b><br>
+        এডিস মশা জমে থাকা পরিষ্কার পানিতে বংশবৃদ্ধি করে। ফুলের টব, ডাবের খোসা, পরিত্যক্ত টায়ার ও ছাদের পানির ট্যাংক নিয়মিত পরিষ্কার রাখুন। সপ্তাহে অন্তত একবার বাড়ির চারপাশ পরীক্ষা করুন।
+      </div>
+      <div class="result-actions">
+        <button id="nextLevelBtn" class="primary" style="margin:0;display:none">Next Level ▶</button>
+        <button id="againBtn" class="primary" style="margin:0">Restart</button>
+        <button id="menuBtn" class="secondary">Main menu</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Grand Finale Swarm Banner Overlay -->
+  <div id="finaleBanner" class="finale-banner" style="display:none">
+    <div class="finale-kicker">GRAND DHAKA SWARM FINALE</div>
+    <div id="finaleBannerText" class="finale-text"></div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
