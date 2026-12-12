@@ -7,6 +7,13 @@ const UP = new THREE.Vector3(0, 1, 0);
 const MAX_PITCH = THREE.MathUtils.degToRad(75);
 const LANDED_OFFSET = 0.105;
 
+export function isTouchDevice() {
+  return (
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0)
+  );
+}
+
 /**
  * Manages keyboard/mouse/touch inputs, one-tap Right-Click/E triggers,
  * 0.3x scale flight physics with engorged-belly weight penalty and stamina upgrades,
@@ -28,7 +35,11 @@ export function createFlightController({
   let sensitivity = 0.003;
   let pointerLocked = false;
   let ignoreUnlockPause = false;
-  let lookPointer = null;
+  let lookTouchId = null;
+  let stickTouchId = null;
+  const activeBtnTouches = new Map();
+  let holdBtnRefs = [];
+  let stickNubRef = null;
   let lastLookX = 0;
   let lastLookY = 0;
 
@@ -154,9 +165,15 @@ export function createFlightController({
     touch.down = false;
     touch.dash = false;
     touch.bite = false;
+    lookTouchId = null;
+    stickTouchId = null;
+    activeBtnTouches.clear();
+    if (stickNubRef) stickNubRef.style.transform = 'translate(0, 0)';
+    for (const btn of holdBtnRefs) btn.classList.remove('active');
   }
 
   function requestLock() {
+    if (isTouchDevice() || document.body.classList.contains('is-touch')) return;
     const dom = renderer.domElement;
     if (!dom.requestPointerLock || document.pointerLockElement === dom) return;
     try {
@@ -206,6 +223,7 @@ export function createFlightController({
   window.addEventListener('blur', clearKeys);
 
   renderer.domElement.addEventListener('click', () => {
+    if (isTouchDevice() || document.body.classList.contains('is-touch')) return;
     if (isPlayingFn() && document.pointerLockElement !== renderer.domElement) {
       requestLock();
     }
@@ -231,76 +249,216 @@ export function createFlightController({
     state.pitch = clamp(state.pitch - e.movementY * sensitivity, -MAX_PITCH, MAX_PITCH);
   });
 
-  renderer.domElement.addEventListener('pointerdown', (e) => {
-    if (isPlayingFn() && e.pointerType === 'touch' && e.clientX > window.innerWidth * 0.43) {
-      lookPointer = e.pointerId;
-      lastLookX = e.clientX;
-      lastLookY = e.clientY;
+  function isInteractiveControlTarget(target) {
+    return Boolean(
+      target?.closest?.('#mobile, button, input, select, .hud-top-right, .radar-wrap, .portrait-hint')
+    );
+  }
+
+  renderer.domElement.addEventListener(
+    'touchstart',
+    (e) => {
+      document.body.classList.add('is-touch');
+      if (!isPlayingFn()) return;
+      for (const t of e.changedTouches) {
+        if (isInteractiveControlTarget(t.target)) continue;
+        if (lookTouchId === null) {
+          lookTouchId = t.identifier;
+          lastLookX = t.clientX;
+          lastLookY = t.clientY;
+          e.preventDefault();
+        }
+      }
+    },
+    { passive: false }
+  );
+
+  renderer.domElement.addEventListener(
+    'touchmove',
+    (e) => {
+      if (lookTouchId === null || !isPlayingFn()) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier !== lookTouchId) continue;
+        const scale = sensitivity / 0.003;
+        state.yaw -= (t.clientX - lastLookX) * 0.006 * scale;
+        state.pitch = clamp(state.pitch - (t.clientY - lastLookY) * 0.004 * scale, -MAX_PITCH, MAX_PITCH);
+        lastLookX = t.clientX;
+        lastLookY = t.clientY;
+        e.preventDefault();
+        break;
+      }
+    },
+    { passive: false }
+  );
+
+  const stopTouchLook = (e) => {
+    if (lookTouchId === null) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === lookTouchId) {
+        lookTouchId = null;
+        break;
+      }
     }
-  });
-
-  renderer.domElement.addEventListener('pointermove', (e) => {
-    if (lookPointer !== e.pointerId || !isPlayingFn()) return;
-    const scale = sensitivity / 0.003;
-    state.yaw -= (e.clientX - lastLookX) * 0.006 * scale;
-    state.pitch = clamp(state.pitch - (e.clientY - lastLookY) * 0.004 * scale, -MAX_PITCH, MAX_PITCH);
-    lastLookX = e.clientX;
-    lastLookY = e.clientY;
-  });
-
-  const stopTouchLook = () => {
-    lookPointer = null;
   };
-  renderer.domElement.addEventListener('pointerup', stopTouchLook);
-  renderer.domElement.addEventListener('pointercancel', stopTouchLook);
+  renderer.domElement.addEventListener('touchend', stopTouchLook);
+  renderer.domElement.addEventListener('touchcancel', stopTouchLook);
 
   function bindMobileControls(stickEl, nubEl, holdButtons) {
     if (!stickEl || !nubEl) return;
-    let stickPtr = null;
+    stickNubRef = nubEl;
+    holdBtnRefs = Array.from(holdButtons || []);
+    let stickMousePtr = null;
 
-    const moveStick = (e) => {
+    const updateStickCoords = (clientX, clientY) => {
       const r = stickEl.getBoundingClientRect();
-      const dx = (e.clientX - (r.left + r.width * 0.5)) / (r.width * 0.5);
-      const dy = (e.clientY - (r.top + r.height * 0.5)) / (r.height * 0.5);
+      let dx = (clientX - (r.left + r.width * 0.5)) / (r.width * 0.5);
+      let dy = (clientY - (r.top + r.height * 0.5)) / (r.height * 0.5);
+      const len = Math.hypot(dx, dy);
+      if (len > 1) {
+        dx /= len;
+        dy /= len;
+      }
       touch.x = clamp(dx, -1, 1);
       touch.y = clamp(dy, -1, 1);
-      nubEl.style.transform = `translate(${touch.x * 30}px, ${touch.y * 30}px)`;
+      nubEl.style.transform = `translate(${touch.x * 32}px, ${touch.y * 32}px)`;
     };
 
-    const endStick = () => {
-      stickPtr = null;
+    const resetStick = () => {
+      stickTouchId = null;
+      stickMousePtr = null;
       touch.x = 0;
       touch.y = 0;
       nubEl.style.transform = 'translate(0, 0)';
     };
 
+    stickEl.addEventListener(
+      'touchstart',
+      (e) => {
+        document.body.classList.add('is-touch');
+        e.preventDefault();
+        e.stopPropagation();
+        if (stickTouchId === null && e.changedTouches.length > 0) {
+          const t = e.changedTouches[0];
+          stickTouchId = t.identifier;
+          updateStickCoords(t.clientX, t.clientY);
+        }
+      },
+      { passive: false }
+    );
+
+    stickEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (stickTouchId === null) return;
+        for (const t of e.changedTouches) {
+          if (t.identifier === stickTouchId) {
+            e.preventDefault();
+            e.stopPropagation();
+            updateStickCoords(t.clientX, t.clientY);
+            break;
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    const endStickTouch = (e) => {
+      if (stickTouchId === null) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === stickTouchId) {
+          e.preventDefault();
+          resetStick();
+          break;
+        }
+      }
+    };
+    stickEl.addEventListener('touchend', endStickTouch, { passive: false });
+    stickEl.addEventListener('touchcancel', endStickTouch, { passive: false });
+
+    // Non-touch mouse fallback on stick element (ignored on real touch events to prevent double-handling)
     stickEl.addEventListener('pointerdown', (e) => {
-      stickPtr = e.pointerId;
-      stickEl.setPointerCapture(e.pointerId);
-      moveStick(e);
+      if (e.pointerType === 'touch') return;
+      stickMousePtr = e.pointerId;
+      stickEl.setPointerCapture?.(e.pointerId);
+      updateStickCoords(e.clientX, e.clientY);
     });
     stickEl.addEventListener('pointermove', (e) => {
-      if (e.pointerId === stickPtr) moveStick(e);
+      if (e.pointerType === 'touch' || e.pointerId !== stickMousePtr) return;
+      updateStickCoords(e.clientX, e.clientY);
     });
-    stickEl.addEventListener('pointerup', endStick);
-    stickEl.addEventListener('pointercancel', endStick);
+    stickEl.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'touch' && e.pointerId === stickMousePtr) resetStick();
+    });
+    stickEl.addEventListener('pointercancel', (e) => {
+      if (e.pointerType !== 'touch' && e.pointerId === stickMousePtr) resetStick();
+    });
 
-    holdButtons.forEach((btn) => {
+    const syncTouchKeyState = (key) => {
+      let stillHeld = false;
+      for (const entry of activeBtnTouches.values()) {
+        if (entry.key === key) {
+          stillHeld = true;
+          break;
+        }
+      }
+      touch[key] = stillHeld;
+    };
+
+    holdBtnRefs.forEach((btn) => {
       const key = btn.dataset.hold;
-      const on = (e) => {
+
+      btn.addEventListener(
+        'touchstart',
+        (e) => {
+          document.body.classList.add('is-touch');
+          e.preventDefault();
+          e.stopPropagation();
+          const wasHeld = touch[key];
+          for (const t of e.changedTouches) {
+            activeBtnTouches.set(t.identifier, { key, btn });
+          }
+          touch[key] = true;
+          btn.classList.add('active');
+          if (key === 'bite' && !wasHeld && isPlayingFn()) {
+            onPrimaryAction?.();
+          }
+        },
+        { passive: false }
+      );
+
+      const endBtnTouch = (e) => {
+        e.preventDefault();
+        for (const t of e.changedTouches) {
+          const rec = activeBtnTouches.get(t.identifier);
+          if (rec) {
+            activeBtnTouches.delete(t.identifier);
+            rec.btn.classList.remove('active');
+          }
+        }
+        btn.classList.remove('active');
+        syncTouchKeyState(key);
+      };
+      btn.addEventListener('touchend', endBtnTouch, { passive: false });
+      btn.addEventListener('touchcancel', endBtnTouch, { passive: false });
+
+      // Non-touch mouse fallback
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch') return;
         e.preventDefault();
         touch[key] = true;
+        btn.classList.add('active');
         if (key === 'bite' && isPlayingFn()) {
           onPrimaryAction?.();
         }
-      };
-      const off = () => {
+      });
+      const offMouse = (e) => {
+        if (e.pointerType === 'touch') return;
         touch[key] = false;
+        btn.classList.remove('active');
       };
-      btn.addEventListener('pointerdown', on);
-      btn.addEventListener('pointerup', off);
-      btn.addEventListener('pointerleave', off);
-      btn.addEventListener('pointercancel', off);
+      btn.addEventListener('pointerup', offMouse);
+      btn.addEventListener('pointerleave', offMouse);
+      btn.addEventListener('pointercancel', offMouse);
     });
   }
 

@@ -443,7 +443,16 @@ export function createCNGBodyPBR() {
   };
 }
 
+const cachedSignTextures = new Map();
+
+function markCachedTex(tex) {
+  tex.userData = { ...(tex.userData || {}), cached: true };
+  return tex;
+}
+
 export function createCNGRearTexture() {
+  const cacheKey = 'cng_rear';
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
   const w = 1024;
   const h = 512;
   const [c, ctx] = createCanvas(w, h);
@@ -464,13 +473,8 @@ export function createCNGRearTexture() {
   ctx.font = '700 110px "Hind Siliguri", Arial, sans-serif';
   ctx.fillText('মা বাবার দোয়া', w / 2, 345);
 
-  return makeDataTexture(c, 1, 1, true);
-}
-
-const cachedSignTextures = new Map();
-
-function markCachedTex(tex) {
-  tex.userData = { ...(tex.userData || {}), cached: true };
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
   return tex;
 }
 
@@ -517,6 +521,8 @@ export function createFuchkaCartTexture(variant = 'side') {
  * 1024x384 Iconic Haji Nanna Biriyani Signboard ("হাজী নান্না বিরিয়ানী — প্রধান শাখা" + rooster & goat emblems, Image 6 reference).
  */
 export function createHajiBiriyaniTexture() {
+  const cacheKey = 'haji_biriyani';
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
   const w = 1024;
   const h = 384;
   const [c, ctx] = createCanvas(w, h);
@@ -573,13 +579,17 @@ export function createHajiBiriyaniTexture() {
   ctx.font = '700 44px "Hind Siliguri", Arial, sans-serif';
   ctx.fillText('প্রধান শাখা', 525, 275);
 
-  return makeDataTexture(c, 1, 1, true);
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
 }
 
 /**
  * Pink/magenta illuminated hanging sign ("নান্না বিরিয়ানী") under storefront awning (Image 6 reference).
  */
 export function createNeonSignTexture(text = 'নান্না বিরিয়ানী', bg = '#d62768', fg = '#fff7e6') {
+  const cacheKey = `neon:${text}:${bg}:${fg}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
   const [c, ctx] = createCanvas(512, 160);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 512, 160);
@@ -591,7 +601,9 @@ export function createNeonSignTexture(text = 'নান্না বিরিয়
   ctx.fillStyle = fg;
   ctx.font = '700 58px "Hind Siliguri", Arial, sans-serif';
   ctx.fillText(text, 256, 84);
-  return makeDataTexture(c, 1, 1, true);
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
 }
 
 /**

@@ -5,7 +5,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
   <meta name="theme-color" content="#101714" />
-  <title>MOSQUITO SURVIVAL — Dhaka Edition</title>
+  <title>Dengue Corporation: Dhaka Edition</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@600;700&display=swap" rel="stylesheet" />
@@ -26,11 +27,19 @@
   <div id="smokeOverlay"></div>
   <div id="damageOverlay"></div>
 
-  <div id="loading">Building Dhaka streets &amp; loading Bengali typography…</div>
+  <div id="loading">
+    <div class="loading-box">
+      <div class="loading-brand">DENGUE CORPORATION</div>
+      <div id="loadingStatus" class="loading-status">Dengue Corporation — Loading Dhaka...</div>
+      <div class="loading-bar-track">
+        <div id="loadingBarFill" class="loading-bar-fill"></div>
+      </div>
+    </div>
+  </div>
 
   <!-- Full-Screen Intro Story Video Overlay (Launch & Replay) -->
-  <section id="introVideoOverlay" class="intro-overlay" style="display:flex">
-    <video id="introVideo" src="./assets/intro_story.mp4.mp4" playsinline preload="auto"></video>
+  <section id="introVideoOverlay" class="intro-overlay" style="display:none">
+    <video id="introVideo" src="./assets/intro_story.mp4.mp4" playsinline preload="none"></video>
     <div class="intro-vignette"></div>
     <button id="introUnmuteBtn" class="intro-unmute-btn" type="button" style="display:none">🔊 Click for Sound</button>
     <div id="introSubtitle" class="intro-subtitle">একসময় ঢাকার রাস্তার পাশের ময়লার স্তূপে আমার ছোট্ট সংসার ছিল...</div>
@@ -39,13 +48,13 @@
 
   <!-- Start Menu -->
   <section id="menu" class="screen" style="display:none">
-    <img class="menu-cover-bg" src="./assets/swarm_dhaka.jpg.jpg" alt="Mosquito Survival Dhaka Swarm Cover Art" />
+    <img class="menu-cover-bg" src="./assets/swarm_dhaka.jpg.jpg" alt="Dengue Corporation Dhaka Swarm Cover Art" decoding="async" />
     <div class="menu-cover-vignette"></div>
     <div class="menu-card">
       <div class="menu-header-row">
         <div>
-          <div class="eyebrow">A tiny terror • A very big city</div>
-          <div class="title">MOSQUITO<br><span>SURVIVAL</span></div>
+          <div class="eyebrow">Your Blood, Our Business • রক্ত আপনার, ব্যবসা আমাদের!</div>
+          <div class="title">DENGUE<br><span>CORPORATION</span></div>
           <div class="eyebrow" style="color:#d8e5cf;letter-spacing:.31em">DHAKA EDITION</div>
         </div>
         <div class="wallet-col">
@@ -96,6 +105,7 @@
         <div class="control"><b>Hover Ear (0.85m)</b><small>1.5s Bzzzz troll self-slap (+25 BP)</small></div>
         <div class="control"><b>1v1 P2 (Uncle)</b><small>Arrows move · Enter/R-Shift swat · R-Ctrl clean</small></div>
       </div>
+      <div class="menu-footer">Dengue Corporation Ltd. — Proudly Expanding Across Dhaka Since Forever.</div>
     </div>
   </section>
 
@@ -137,7 +147,7 @@
     </div>
 
     <div class="hud-top">
-      <div class="brand-chip">MOSQUITO SURVIVAL <span style="color:#a8e063">/ DHAKA</span></div>
+      <div class="brand-chip">DENGUE CORPORATION <span style="color:#a8e063">/ DHAKA EDITION</span></div>
       <div class="hud-center-col">
         <div class="objective" id="objective">MISSION: Bite exposed skin, then lay eggs in a water pot.</div>
         <div id="wantedBar" class="wanted-bar" aria-label="Dengue Alert Level">
@@ -150,9 +160,16 @@
       </div>
       <div class="hud-top-right">
         <div class="endless-chip" id="endlessBadge" style="display:none">WAVE 1 · 0 PTS</div>
+        <button id="fullscreenBtn" class="hud-icon-btn" type="button" title="Toggle Fullscreen" aria-label="Fullscreen">⛶</button>
+        <button id="pauseBtn" class="hud-icon-btn" type="button" title="Pause Flight" aria-label="Pause">❚❚</button>
         <button id="muteBtn" class="mute-btn" type="button" title="Toggle Audio">🔊</button>
         <div class="timer-chip" id="timer">03:30</div>
       </div>
+    </div>
+
+    <div id="portraitHint" class="portrait-hint" style="display:none">
+      <span>📱 সেরা অভিজ্ঞতার জন্য ফোনটি ঘুরিয়ে (Landscape) খেলুন</span>
+      <button id="portraitDismissBtn" type="button" aria-label="Dismiss orientation tip">✕</button>
     </div>
 
     <label class="sensitivity-control" for="sensitivity" title="Press ESC to pause and release cursor">
@@ -223,10 +240,10 @@
         <div class="nub" id="nub"></div>
       </div>
       <div class="touch-actions">
-        <button data-hold="up">UP</button>
-        <button data-hold="down">DOWN</button>
-        <button data-hold="dash">DASH</button>
-        <button data-hold="bite">BITE</button>
+        <button class="touch-btn" data-hold="up" type="button">▲ UP</button>
+        <button class="touch-btn" data-hold="down" type="button">▼ DOWN</button>
+        <button class="touch-btn" data-hold="dash" type="button">⚡ DASH</button>
+        <button id="touchBiteBtn" class="touch-btn touch-bite-btn" data-hold="bite" type="button">BITE / EGG</button>
       </div>
     </div>
   </div>
@@ -260,7 +277,7 @@
         <div class="news-live-badge"><i class="live-dot"></i> ঢাকা লাইভ • সরাসরি</div>
       </div>
       <div class="news-tv-frame">
-        <img id="newsArtwork" src="./assets/hospital_veranda.jpg.jpg" alt="Dhaka Hospital Broadcast Footage" />
+        <img id="newsArtwork" src="./assets/hospital_veranda.jpg.jpg" alt="Dhaka Hospital Broadcast Footage" loading="lazy" decoding="async" />
         <div class="news-corner-tag">DHAKA HEALTH MONITOR</div>
         <div class="news-ticker-bar">
           <div class="news-ticker-label">BREAKING NEWS</div>
@@ -283,7 +300,7 @@
       <div class="boss-badge">CITY CORPORATION BOSS ALERT</div>
       <h2>⚠️ জরুরি সতর্কতা: সিটি কর্পোরেশন ফগিং স্কোয়াড মাঠে নেমেছে!</h2>
       <div class="boss-art-frame">
-        <img src="./assets/fogging_boss.jpg.jpg" alt="City Corporation Fogging Squad Boss" />
+        <img src="./assets/fogging_boss.jpg.jpg" alt="City Corporation Fogging Squad Boss" loading="lazy" decoding="async" />
       </div>
       <p class="boss-subtitle">বিষাক্ত ফগিং ধোঁয়া এবং ইলেকট্রিক র‍্যাকেট থেকে বেঁচে ৪টি স্থানে ডিম পাড়ুন!</p>
       <div class="boss-actions">
@@ -310,13 +327,13 @@
       <p id="resultCopy" class="paper-lead"></p>
 
       <div id="newspaperPhotoWrap" class="newspaper-photo-wrap" style="display:none">
-        <img id="newspaperPhotoImg" src="./assets/hospital_veranda.jpg.jpg" alt="Daily Dhaka Barta Hospital Scene" />
+        <img id="newspaperPhotoImg" src="./assets/hospital_veranda.jpg.jpg" alt="Daily Dhaka Barta Hospital Scene" loading="lazy" decoding="async" />
         <div id="newspaperPhotoCaption" class="newspaper-photo-caption"></div>
       </div>
 
       <div id="victoryPosterWrap" class="victory-poster-wrap" style="display:none">
         <div class="victory-poster-frame">
-          <img class="victory-poster-img" src="./assets/swarm_dhaka.jpg.jpg" alt="Dhaka Conquered Victory Poster" />
+          <img class="victory-poster-img" src="./assets/swarm_dhaka.jpg.jpg" alt="Dhaka Conquered Victory Poster" loading="lazy" decoding="async" />
           <div class="victory-gold-badge">MISSION COMPLETE — DHAKA CONQUERED!</div>
         </div>
         <div id="victoryPosterCaption" class="victory-poster-caption"></div>

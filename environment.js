@@ -103,7 +103,7 @@ function disposeHierarchy(root, sharedMaterials = new Set(), sharedGeos = new Se
   });
 }
 
-export function createEnvironment(scene) {
+export function createEnvironment(scene, { shadowMapSize = 4096 } = {}) {
   const rng = createRng(8801);
   const world = new THREE.Group();
   scene.add(world);
@@ -359,7 +359,7 @@ export function createEnvironment(scene) {
   const sunLight = new THREE.DirectionalLight(0xffb366, 2.3);
   sunLight.position.copy(sunDirection).multiplyScalar(42);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(4096, 4096);
+  sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   sunLight.shadow.camera.left = -36;
   sunLight.shadow.camera.right = 36;
   sunLight.shadow.camera.top = 36;

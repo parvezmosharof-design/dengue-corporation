@@ -4,7 +4,7 @@ import { getLevelConfig } from './levels.js';
 import { createMosquito } from './mosquito.js';
 import { createEnvironment } from './environment.js';
 import { createHumanAgent, createCrowdPedestrian, UNCLE_STATES } from './uncleAI.js';
-import { createFlightController } from './controls.js';
+import { createFlightController, isTouchDevice } from './controls.js';
 import { createAudioEngine } from './audio.js';
 import { createUI } from './ui.js';
 
@@ -21,6 +21,9 @@ const CROWD_NAMES = ['Rafiq', 'Mina', 'Karim', 'Nila', 'Rahim', 'Shila', 'Hasan'
 const ui = createUI();
 const audio = createAudioEngine();
 const gameContainer = document.getElementById('game');
+const touchDevice = isTouchDevice();
+document.body.classList.toggle('is-touch', touchDevice);
+const getMaxPixelRatio = () => (touchDevice || document.body.classList.contains('is-touch') ? 1.5 : 2);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.04, 280);
@@ -30,7 +33,7 @@ const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: 'high-performance'
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getMaxPixelRatio()));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -604,6 +607,7 @@ function animate() {
   }
 
   let isFeedingNow = false;
+  let biteActionReady = false;
   let actionLabel = '';
   let actionProgress = mode === 'solo' || mode === 'endless' ? playerStats.blood / 100 : 0;
   let trollProgress = 0;
@@ -844,11 +848,15 @@ function animate() {
       // Feeding / Egg-Laying HUD Prompt
       const canFeed = mode === 'versus' || playerStats.blood < 100;
       const skinHit = canFeed ? findNearestSkinTarget(controls.state.pos) : null;
+      const isTouchUI = touchDevice || document.body.classList.contains('is-touch');
 
       if (skinHit && skinHit.distance <= BITE_PROXIMITY) {
-        actionLabel = controls.isPointerLocked()
-          ? `Right-Click to Bite! (${skinHit.zone.label})`
-          : `Right-Click (or E) to Bite! (${skinHit.zone.label})`;
+        biteActionReady = true;
+        actionLabel = isTouchUI
+          ? `Tap BITE / EGG! (${skinHit.zone.label})`
+          : controls.isPointerLocked()
+            ? `Right-Click to Bite! (${skinHit.zone.label})`
+            : `Right-Click (or E) to Bite! (${skinHit.zone.label})`;
         skinTargetRing.visible = true;
         skinTargetRing.position.copy(skinHit.worldPos);
         skinTargetRing.rotation.y = elapsed * 3.0;
@@ -857,7 +865,10 @@ function animate() {
         if ((mode === 'solo' || mode === 'endless') && playerStats.blood >= 100) {
           const { spot, distance } = findNearestOpenSpot(controls.state.pos);
           if (spot && distance <= EGG_PROXIMITY && controls.state.pos.y < spot.waterY + 1.25) {
-            actionLabel = `Right-Click to Lay Eggs! (${spot.kind})`;
+            biteActionReady = true;
+            actionLabel = isTouchUI
+              ? `Tap BITE / EGG to Lay Eggs! (${spot.kind})`
+              : `Right-Click to Lay Eggs! (${spot.kind})`;
           }
         }
       }
@@ -1002,6 +1013,7 @@ function animate() {
       addaAlertActive: addaAlertTimer > 0,
       rageTimer,
       wantedStars,
+      biteReady: biteActionReady,
       endlessWave,
       endlessScore: Math.floor(endlessScore)
     });
@@ -1150,12 +1162,16 @@ function animate() {
 }
 
 async function bootstrap() {
+  ui.setLoadingProgress(18, 'Dengue Corporation — Loading Dhaka...');
+
   // Wait for Hind Siliguri Bengali font before building procedural signboards & graffiti
   if (document.fonts && document.fonts.ready) {
     await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
   }
+  ui.setLoadingProgress(45, 'Building Dhaka Neighborhood...');
 
-  env = createEnvironment(scene);
+  env = createEnvironment(scene, { shadowMapSize: touchDevice ? 1024 : 4096 });
+  ui.setLoadingProgress(75, 'Tuning Mosquito Flight...');
   controls = createFlightController({
     scene,
     renderer,
@@ -1187,6 +1203,8 @@ async function bootstrap() {
       audio.playRewardChime();
     }
   });
+
+  ui.bindTopControls({ onPause: pauseGame });
 
   ui.bindMuteButton(() => {
     audio.init();
@@ -1275,6 +1293,7 @@ async function bootstrap() {
     if (ui.el.loading) ui.el.loading.style.display = 'none';
 
     try {
+      if (v.readyState === 0) v.load();
       v.currentTime = 0;
     } catch {
       // Ignore if metadata not loaded yet
@@ -1322,22 +1341,21 @@ async function bootstrap() {
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getMaxPixelRatio()));
     renderer.setSize(w, h);
     if (env) env.setSmokeViewportHeight(h * renderer.getPixelRatio());
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     humanCamera.aspect = w / h;
     humanCamera.updateProjectionMatrix();
-
-    if (gameState === 'playing') {
-      ui.el.mobile.style.display = w < 700 ? 'flex' : 'none';
-    }
   });
 
   loadLevelScene(1, 'solo');
+  ui.setLoadingProgress(100, 'Ready to Swarm Dhaka!');
+  gameState = 'menu';
+  ui.setScreenState('menu');
+  ui.hideLoading();
   animate();
-  playIntroStory();
 }
 
 bootstrap();

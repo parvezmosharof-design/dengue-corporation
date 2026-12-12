@@ -52,6 +52,8 @@ export function createUI() {
 
   const el = {
     loading: $('loading'),
+    loadingStatus: $('loadingStatus'),
+    loadingBarFill: $('loadingBarFill'),
     menu: $('menu'),
     bpBalance: $('bpBalance'),
     endlessBestBadge: $('endlessBestBadge'),
@@ -80,8 +82,12 @@ export function createUI() {
     bubbleLayer: $('bubbleLayer'),
     objective: $('objective'),
     endlessBadge: $('endlessBadge'),
+    fullscreenBtn: $('fullscreenBtn'),
+    pauseBtn: $('pauseBtn'),
     muteBtn: $('muteBtn'),
     timer: $('timer'),
+    portraitHint: $('portraitHint'),
+    portraitDismissBtn: $('portraitDismissBtn'),
     wantedBar: $('wantedBar'),
     wantedStars: document.querySelectorAll('#wantedStars .wstar'),
     radarWrap: $('radarWrap'),
@@ -111,6 +117,7 @@ export function createUI() {
     mobile: $('mobile'),
     stick: $('stick'),
     nub: $('nub'),
+    touchBiteBtn: $('touchBiteBtn'),
     holdButtons: document.querySelectorAll('[data-hold]'),
 
     pause: $('pause'),
@@ -374,6 +381,26 @@ export function createUI() {
     }
   }
 
+  let loadingHideTimer = null;
+
+  function setLoadingProgress(pct, label = '') {
+    if (el.loadingBarFill) {
+      el.loadingBarFill.style.width = `${clamp(pct, 0, 100)}%`;
+    }
+    if (label && el.loadingStatus) {
+      el.loadingStatus.textContent = label;
+    }
+  }
+
+  function hideLoading() {
+    if (!el.loading || el.loading.style.display === 'none') return;
+    el.loading.classList.add('fade-out');
+    clearTimeout(loadingHideTimer);
+    loadingHideTimer = setTimeout(() => {
+      if (el.loading) el.loading.style.display = 'none';
+    }, 360);
+  }
+
   function bindMuteButton(onToggle) {
     if (!el.muteBtn) return;
     el.muteBtn.addEventListener('click', () => {
@@ -382,8 +409,54 @@ export function createUI() {
     });
   }
 
+  function bindTopControls({ onPause } = {}) {
+    if (el.pauseBtn) {
+      el.pauseBtn.addEventListener('click', () => onPause?.());
+    }
+    if (el.portraitDismissBtn && el.portraitHint) {
+      el.portraitDismissBtn.addEventListener('click', () => {
+        el.portraitHint.classList.add('dismissed');
+      });
+    }
+    if (el.fullscreenBtn) {
+      el.fullscreenBtn.addEventListener('click', async () => {
+        const doc = document;
+        const root = doc.documentElement;
+        try {
+          if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+            if (root.requestFullscreen) {
+              await root.requestFullscreen();
+            } else if (root.webkitRequestFullscreen) {
+              root.webkitRequestFullscreen();
+            }
+          } else if (doc.exitFullscreen) {
+            await doc.exitFullscreen();
+          } else if (doc.webkitExitFullscreen) {
+            doc.webkitExitFullscreen();
+          }
+        } catch {
+          showToast('Fullscreen unavailable in this browser view.');
+        }
+      });
+    }
+  }
+
   function setScreenState(screen) {
-    if (el.loading) el.loading.style.display = 'none';
+    if (el.loading && screen !== 'menu') {
+      clearTimeout(loadingHideTimer);
+      el.loading.style.display = 'none';
+    }
+    document.body.classList.remove(
+      'state-menu',
+      'state-playing',
+      'state-paused',
+      'state-result',
+      'state-news',
+      'state-boss_brief',
+      'state-intro',
+      'state-finale'
+    );
+    document.body.classList.add(`state-${screen}`);
     if (el.introVideoOverlay && screen !== 'intro') {
       el.introVideoOverlay.style.display = 'none';
       el.introVideoOverlay.classList.remove('fading');
@@ -442,7 +515,7 @@ export function createUI() {
   function setupForMode(mode, levelConfig) {
     el.splitOverlay.style.display = mode === 'versus' ? 'block' : 'none';
     el.endlessBadge.style.display = mode === 'endless' ? 'block' : 'none';
-    el.mobile.style.display = window.innerWidth < 700 ? 'flex' : 'none';
+    if (el.mobile) el.mobile.style.display = '';
     if (el.radarWrap) {
       el.radarWrap.style.left = mode === 'versus' ? '16px' : '';
       el.radarWrap.style.right = mode === 'versus' ? 'auto' : '';
@@ -764,9 +837,14 @@ export function createUI() {
       addaAlertActive = false,
       rageTimer = 0,
       wantedStars = 0,
+      biteReady = false,
       endlessWave,
       endlessScore
     } = data;
+
+    if (el.touchBiteBtn) {
+      el.touchBiteBtn.classList.toggle('in-range', Boolean(biteReady));
+    }
 
     if (el.wantedStars && el.wantedStars.length) {
       const litCount = clamp(Math.round(wantedStars), 0, 5);
@@ -956,6 +1034,9 @@ export function createUI() {
     recordEndless,
     bindShop,
     bindMuteButton,
+    bindTopControls,
+    setLoadingProgress,
+    hideLoading,
     showToast,
     triggerDamageFlash,
     bindSensitivity,
