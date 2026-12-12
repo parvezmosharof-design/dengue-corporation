@@ -66,11 +66,14 @@ export function createUI() {
     finaleBanner: $('finaleBanner'),
     finaleBannerText: $('finaleBannerText'),
 
-    introVideoOverlay: $('introVideoOverlay'),
-    introVideo: $('introVideo'),
-    introUnmuteBtn: $('introUnmuteBtn'),
-    introSubtitle: $('introSubtitle'),
+    introCutsceneOverlay: $('introCutsceneOverlay'),
+    introSceneImg1: $('introSceneImg1'),
+    introSceneImg2: $('introSceneImg2'),
+    introStampCard: $('introStampCard'),
+    chatSkyStage: $('chatSkyStage'),
+    introSoundBtn: $('introSoundBtn'),
     introSkipBtn: $('introSkipBtn'),
+    introProgressFill: $('introProgressFill'),
 
     shopOverlay: $('shopOverlay'),
     shopBp: $('shopBp'),
@@ -457,9 +460,10 @@ export function createUI() {
       'state-finale'
     );
     document.body.classList.add(`state-${screen}`);
-    if (el.introVideoOverlay && screen !== 'intro') {
-      el.introVideoOverlay.style.display = 'none';
-      el.introVideoOverlay.classList.remove('fading');
+    if (el.introCutsceneOverlay && screen !== 'intro') {
+      el.introCutsceneOverlay.style.display = 'none';
+      el.introCutsceneOverlay.style.pointerEvents = 'none';
+      el.introCutsceneOverlay.classList.remove('fading');
     }
     el.menu.style.display = screen === 'menu' ? 'flex' : 'none';
     if (screen !== 'menu' && el.shopOverlay) el.shopOverlay.style.display = 'none';

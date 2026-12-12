@@ -118,8 +118,38 @@ export function createAudioEngine() {
     }
 
     if (ctx && ctx.state === 'suspended') {
-      ctx.resume();
+      try {
+        const p = ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {
+        // Ignore autoplay block prior to user gesture
+      }
     }
+  }
+
+  function tryInitPassive() {
+    try {
+      init();
+    } catch {
+      // Safe fallback when Web Audio is blocked pre-gesture
+    }
+    return Boolean(ctx && ctx.state === 'running');
+  }
+
+  async function unlock() {
+    try {
+      init();
+      if (ctx && ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+    } catch {
+      // Ignore if resume fails before gesture
+    }
+    return Boolean(ctx && ctx.state === 'running');
+  }
+
+  function isAudioSuspended() {
+    return !ctx || ctx.state !== 'running';
   }
 
   function setMuted(nextMuted) {
@@ -686,8 +716,73 @@ export function createAudioEngine() {
     src.start(now);
   }
 
+  function playIntroStamp() {
+    if (!ctx || ctx.state !== 'running' || muted) return;
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const g = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(102, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 0.36);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    sub.connect(g);
+    g.connect(master);
+    sub.start(now);
+    sub.stop(now + 0.42);
+  }
+
+  function playChatPop(isRight = false) {
+    if (!ctx || ctx.state !== 'running' || muted) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    const fStart = isRight ? 640 : 480;
+    const fEnd = isRight ? 920 : 710;
+    osc.frequency.setValueAtTime(fStart, now);
+    osc.frequency.exponentialRampToValueAtTime(fEnd, now + 0.065);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(g);
+    g.connect(master);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  function playIntroWhoosh() {
+    if (!ctx || ctx.state !== 'running' || muted) return;
+    const now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 0.44);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(240, now);
+    bp.frequency.exponentialRampToValueAtTime(1600, now + 0.4);
+    bp.Q.value = 1.4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(master);
+    src.start(now);
+  }
+
   return {
     init,
+    tryInitPassive,
+    unlock,
+    isAudioSuspended,
     setMuted,
     isMuted,
     update,
@@ -703,6 +798,9 @@ export function createAudioEngine() {
     playNewsJingle,
     playBossSiren,
     playRageTrigger,
+    playIntroStamp,
+    playChatPop,
+    playIntroWhoosh,
     startFinaleChorus,
     updateFinaleChorus,
     stopFinaleChorus

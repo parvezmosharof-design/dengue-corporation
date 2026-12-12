@@ -37,13 +37,28 @@
     </div>
   </div>
 
-  <!-- Full-Screen Intro Story Video Overlay (Launch & Replay) -->
-  <section id="introVideoOverlay" class="intro-overlay" style="display:none">
-    <video id="introVideo" src="./assets/intro_story.mp4.mp4" playsinline preload="none"></video>
+  <!-- Zero-Lag Messenger-Style Animated Story Cutscene Overlay (Launch & Replay) -->
+  <section id="introCutsceneOverlay" class="intro-overlay" style="display:none" aria-label="Dengue Corporation Story Intro">
+    <div id="introBgLayer" class="intro-bg-layer">
+      <img id="introSceneImg1" class="intro-scene-img" src="./assets/intro_scene1.jpg" alt="Dhaka Rooftop Mosquito Briefing" decoding="async" />
+      <img id="introSceneImg2" class="intro-scene-img" src="./assets/intro_scene2.jpg" alt="Dhaka Mosquito Squad Launch" decoding="async" />
+    </div>
     <div class="intro-vignette"></div>
-    <button id="introUnmuteBtn" class="intro-unmute-btn" type="button" style="display:none">🔊 Click for Sound</button>
-    <div id="introSubtitle" class="intro-subtitle">একসময় ঢাকার রাস্তার পাশের ময়লার স্তূপে আমার ছোট্ট সংসার ছিল...</div>
-    <button id="introSkipBtn" class="intro-skip-btn" type="button">Skip Intro ⏭</button>
+
+    <div id="introStampCard" class="intro-stamp-card">
+      <div class="intro-stamp-logo">DENGUE CORPORATION</div>
+      <div class="intro-stamp-badge">DHAKA EDITION</div>
+      <div class="intro-stamp-tagline">Your Blood, Our Business • রক্ত আপনার, ব্যবসা আমাদের!</div>
+    </div>
+
+    <div id="chatSkyStage" class="chat-sky-stage" aria-live="polite"></div>
+
+    <button id="introSoundBtn" class="intro-sound-pill" type="button" style="display:none">🔇 Tap for Sound</button>
+    <button id="introSkipBtn" class="intro-skip-btn" type="button">SKIP INTRO ⏭</button>
+
+    <div class="intro-progress-track">
+      <div id="introProgressFill" class="intro-progress-fill"></div>
+    </div>
   </section>
 
   <!-- Start Menu -->

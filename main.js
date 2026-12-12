@@ -67,6 +67,7 @@ let humans = [];
 let currentLevelId = 1;
 let currentConfig = getLevelConfig(1);
 let gameState = 'loading';
+let introCutsceneActive = false;
 let mode = 'solo'; // 'solo' | 'endless' | 'versus'
 let elapsed = 0;
 let gameTimer = 210;
@@ -89,6 +90,7 @@ let finalePendingStats = null;
 let pendingNewsReport = null;
 let rageTimer = 0;
 let introFadeTimer = null;
+const introTimers = [];
 const finaleFocusPos = new THREE.Vector3(0, 0.7, 0);
 const fanPushVec = new THREE.Vector3();
 
@@ -596,7 +598,10 @@ function animate() {
 
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
-  if (env && gameState !== 'intro') {
+  if (introCutsceneActive || gameState === 'intro') {
+    return;
+  }
+  if (env) {
     env.update(
       dt,
       elapsed,
@@ -1162,13 +1167,32 @@ function animate() {
 }
 
 async function bootstrap() {
-  ui.setLoadingProgress(18, 'Dengue Corporation — Loading Dhaka...');
+  ui.setLoadingProgress(16, 'Dengue Corporation — Loading Dhaka...');
 
-  // Wait for Hind Siliguri Bengali font before building procedural signboards & graffiti
-  if (document.fonts && document.fonts.ready) {
-    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
-  }
-  ui.setLoadingProgress(45, 'Building Dhaka Neighborhood...');
+  const preloadImage = (src, timeoutMs = 2800) =>
+    new Promise((resolve) => {
+      const img = new Image();
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      img.onload = finish;
+      img.onerror = finish;
+      setTimeout(finish, timeoutMs);
+      img.src = src;
+    });
+
+  // Wait for Hind Siliguri Bengali font and intro scene art in parallel without blocking forever
+  await Promise.all([
+    document.fonts?.ready
+      ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))])
+      : Promise.resolve(),
+    preloadImage('./assets/intro_scene1.jpg', 3000),
+    preloadImage('./assets/intro_scene2.jpg', 3000)
+  ]);
+  ui.setLoadingProgress(48, 'Building Dhaka Neighborhood...');
 
   env = createEnvironment(scene, { shadowMapSize: touchDevice ? 1024 : 4096 });
   ui.setLoadingProgress(75, 'Tuning Mosquito Flight...');
@@ -1243,93 +1267,232 @@ async function bootstrap() {
   ui.el.pauseRestartBtn.addEventListener('click', () => startGame(currentLevelId));
   ui.el.pauseMenuBtn.addEventListener('click', returnToMenu);
 
-  // Full-Screen Intro Story Video controls, timed subtitles & unmute/skip handlers
-  function updateIntroSubtitle() {
-    const v = ui.el.introVideo;
-    const sub = ui.el.introSubtitle;
-    if (!v || !sub) return;
-    const p = v.duration > 0 ? v.currentTime / v.duration : 0;
-    if (p < 0.35) {
-      sub.textContent = 'একসময় ঢাকার রাস্তার পাশের ময়লার স্তূপে আমার ছোট্ট সংসার ছিল...';
-    } else if (p < 0.72) {
-      sub.textContent = 'কিন্তু মানুষের বিষাক্ত ফগিং ধোঁয়ায় আমার সব বাচ্চা মারা গেল!';
-    } else {
-      sub.textContent = 'প্রতিশোধ! তোদের রক্ত খেয়েই পুরো ঢাকায় আমার লাখো বাচ্চা ছড়িয়ে দেব!';
+  // Zero-Lag Messenger-Style Story Cutscene Timeline, GPU Staging & Safe Timer Cleanup
+  function clearIntroTimers() {
+    while (introTimers.length > 0) {
+      clearTimeout(introTimers.pop());
+    }
+    clearTimeout(introFadeTimer);
+    introFadeTimer = null;
+  }
+
+  function scheduleIntro(delayMs, fn) {
+    const id = setTimeout(() => {
+      if (introCutsceneActive) fn();
+    }, delayMs);
+    introTimers.push(id);
+  }
+
+  function clearTypingRows() {
+    const stage = ui.el.chatSkyStage;
+    if (!stage) return;
+    stage.querySelectorAll('.typing-row').forEach((node) => node.remove());
+  }
+
+  function createBubbleRow(side, speakerName, contentNode, isTyping = false) {
+    const row = document.createElement('div');
+    row.className = `chat-bubble-row ${side}${isTyping ? ' typing-row' : ''}`;
+    const bubble = document.createElement('div');
+    bubble.className = `chat-bubble ${side === 'left' ? 'ceo' : 'squad'}`;
+    const speaker = document.createElement('span');
+    speaker.className = 'chat-speaker';
+    speaker.textContent = speakerName;
+    bubble.appendChild(speaker);
+    bubble.appendChild(contentNode);
+    row.appendChild(bubble);
+    return row;
+  }
+
+  function ageChatStage(maxBubbles) {
+    const stage = ui.el.chatSkyStage;
+    if (!stage) return;
+    clearTypingRows();
+    for (const child of stage.children) {
+      child.classList.add('aged');
+    }
+    while (stage.children.length >= maxBubbles && stage.firstElementChild) {
+      stage.firstElementChild.remove();
     }
   }
 
-  function closeIntroStory() {
-    const overlay = ui.el.introVideoOverlay;
-    const v = ui.el.introVideo;
-    if (v) v.pause();
-    if (ui.el.introUnmuteBtn) ui.el.introUnmuteBtn.style.display = 'none';
-    if (gameState !== 'intro') return;
+  function showTypingIndicator(side, speakerName) {
+    const stage = ui.el.chatSkyStage;
+    if (!stage) return;
+    clearTypingRows();
+    const maxVisible = window.innerHeight <= 500 ? 2 : 3;
+    while (stage.children.length >= maxVisible && stage.firstElementChild) {
+      stage.firstElementChild.remove();
+    }
+    const dots = document.createElement('div');
+    dots.className = 'typing-dots';
+    dots.innerHTML = '<span></span><span></span><span></span>';
+    stage.appendChild(createBubbleRow(side, speakerName, dots, true));
+  }
+
+  function appendChatBubble(side, speakerName, messageText) {
+    const stage = ui.el.chatSkyStage;
+    if (!stage) return;
+    const maxVisible = window.innerHeight <= 500 ? 2 : 3;
+    ageChatStage(maxVisible);
+    const body = document.createElement('div');
+    body.className = 'chat-text';
+    body.textContent = messageText;
+    stage.appendChild(createBubbleRow(side, speakerName, body, false));
+    audio.playChatPop(side === 'right');
+  }
+
+  function syncIntroSoundPill() {
+    if (!ui.el.introSoundBtn) return;
+    const show = introCutsceneActive && !audio.isMuted() && audio.isAudioSuspended();
+    ui.el.introSoundBtn.style.display = show ? 'inline-flex' : 'none';
+  }
+
+  function closeIntroCutscene() {
+    clearIntroTimers();
+    const overlay = ui.el.introCutsceneOverlay;
+    if (ui.el.introSoundBtn) ui.el.introSoundBtn.style.display = 'none';
+    if (!introCutsceneActive && gameState !== 'intro') return;
+
+    introCutsceneActive = false;
     gameState = 'menu';
     ui.el.menu.style.display = 'flex';
+    document.body.classList.remove('state-intro');
+    document.body.classList.add('state-menu');
+
     if (!overlay) {
       ui.setScreenState('menu');
       return;
     }
+
+    overlay.style.pointerEvents = 'none';
     overlay.classList.add('fading');
-    clearTimeout(introFadeTimer);
     introFadeTimer = setTimeout(() => {
+      overlay.classList.remove('fading');
+      overlay.style.display = 'none';
+      overlay.style.pointerEvents = 'none';
+      ui.el.introSceneImg1?.classList.remove('active');
+      ui.el.introSceneImg2?.classList.remove('active');
+      ui.el.introStampCard?.classList.remove('show', 'exit');
+      ui.el.introProgressFill?.classList.remove('running');
+      if (ui.el.chatSkyStage) ui.el.chatSkyStage.innerHTML = '';
       if (gameState === 'menu') ui.setScreenState('menu');
-    }, 390);
+    }, 360);
   }
 
-  async function playIntroStory() {
-    const overlay = ui.el.introVideoOverlay;
-    const v = ui.el.introVideo;
-    if (!overlay || !v) {
+  function playIntroCutscene() {
+    const overlay = ui.el.introCutsceneOverlay;
+    if (!overlay) {
+      introCutsceneActive = false;
       gameState = 'menu';
       ui.setScreenState('menu');
       return;
     }
-    clearTimeout(introFadeTimer);
+
+    clearIntroTimers();
+    introCutsceneActive = true;
     gameState = 'intro';
+    ui.setScreenState('intro');
+
     overlay.classList.remove('fading');
-    overlay.style.display = 'flex';
+    overlay.style.display = 'block';
+    overlay.style.pointerEvents = 'auto';
     ui.el.menu.style.display = 'none';
     if (ui.el.loading) ui.el.loading.style.display = 'none';
 
-    try {
-      if (v.readyState === 0) v.load();
-      v.currentTime = 0;
-    } catch {
-      // Ignore if metadata not loaded yet
-    }
-    updateIntroSubtitle();
-    v.muted = false;
-    if (ui.el.introUnmuteBtn) ui.el.introUnmuteBtn.style.display = 'none';
+    const img1 = ui.el.introSceneImg1;
+    const img2 = ui.el.introSceneImg2;
+    const stamp = ui.el.introStampCard;
+    const prog = ui.el.introProgressFill;
+    const stage = ui.el.chatSkyStage;
 
-    try {
-      await v.play();
-    } catch {
-      v.muted = true;
-      if (ui.el.introUnmuteBtn) ui.el.introUnmuteBtn.style.display = 'block';
-      try {
-        await v.play();
-      } catch {
-        closeIntroStory();
-      }
-    }
+    img1?.classList.remove('active');
+    img2?.classList.remove('active');
+    stamp?.classList.remove('show', 'exit');
+    prog?.classList.remove('running');
+    if (stage) stage.innerHTML = '';
+
+    void overlay.offsetWidth;
+
+    audio.tryInitPassive();
+    syncIntroSoundPill();
+
+    // 0.0s: Corporate Stamp + Progress Bar + Soft Bass Thump
+    stamp?.classList.add('show');
+    prog?.classList.add('running');
+    audio.playIntroStamp();
+
+    // 2.3s: Stamp fade out cleanly before Scene 1
+    scheduleIntro(2300, () => {
+      stamp?.classList.add('exit');
+    });
+
+    // 2.5s - 11.5s: Scene 1 Ken Burns + Messenger Briefing
+    scheduleIntro(2500, () => {
+      img1?.classList.add('active');
+    });
+    scheduleIntro(2700, () => showTypingIndicator('left', 'বস মশা • CEO'));
+    scheduleIntro(3300, () =>
+      appendChatBubble(
+        'left',
+        'বস মশা • CEO',
+        'শোনো সবাই! ঢাকার আঙ্কেলরা কয়েল, ব্যাট আর স্প্রে দিয়ে আমাদের ব্যবসা বন্ধ করতে চাইছে! 😤'
+      )
+    );
+    scheduleIntro(5800, () => showTypingIndicator('right', 'মশা স্কোয়াড'));
+    scheduleIntro(6300, () =>
+      appendChatBubble('right', 'মশা স্কোয়াড', 'তাহলে এখন আমাদের কী অর্ডার, বস? 🫡')
+    );
+    scheduleIntro(7700, () => showTypingIndicator('left', 'বস মশা • CEO'));
+    scheduleIntro(8300, () =>
+      appendChatBubble(
+        'left',
+        'বস মশা • CEO',
+        'ছাদ, ব্যাচেলর মেস, টং দোকান থেকে ফার্মগেট—থাপ্পড় বাঁচিয়ে রক্ত কালেক্ট করো আর ডিম পাড়ো! 🩸🥚'
+      )
+    );
+
+    // 11.5s - 16.5s: Scene 2 Crossfade + Squad Launch
+    scheduleIntro(11500, () => {
+      if (stage) stage.innerHTML = '';
+      img2?.classList.add('active');
+      audio.playIntroWhoosh();
+    });
+    scheduleIntro(11900, () =>
+      appendChatBubble('left', 'বস মশা • CEO', 'কয়েল জ্বেলে কোনো লাভ নেই... অপারেশন ঢাকা শুরু হোক! 🚀🦟')
+    );
+    scheduleIntro(13900, () =>
+      appendChatBubble('right', 'মশা স্কোয়াড', 'জি বস! অ্যাটাক!! 💥🦟')
+    );
+
+    // 16.5s: Smooth Finish into Main Menu
+    scheduleIntro(16500, closeIntroCutscene);
   }
 
-  ui.el.introVideo?.addEventListener('timeupdate', updateIntroSubtitle);
-  ui.el.introVideo?.addEventListener('ended', closeIntroStory);
-  ui.el.introVideo?.addEventListener('error', closeIntroStory);
-  ui.el.introSkipBtn?.addEventListener('click', closeIntroStory);
-  ui.el.introUnmuteBtn?.addEventListener('click', () => {
-    if (!ui.el.introVideo) return;
-    ui.el.introVideo.muted = false;
-    if (ui.el.introUnmuteBtn) ui.el.introUnmuteBtn.style.display = 'none';
+  const handleIntroAudioGesture = async () => {
+    if (!introCutsceneActive) return;
+    await audio.unlock();
+    syncIntroSoundPill();
+  };
+
+  ui.el.introCutsceneOverlay?.addEventListener('pointerdown', handleIntroAudioGesture, { passive: true });
+  ui.el.introSkipBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeIntroCutscene();
   });
-  ui.el.watchIntroBtn?.addEventListener('click', () => playIntroStory());
+  ui.el.introSoundBtn?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    audio.setMuted(false);
+    if (ui.el.muteBtn) ui.el.muteBtn.textContent = '🔊';
+    await audio.unlock();
+    audio.playChatPop(true);
+    syncIntroSoundPill();
+  });
+  ui.el.watchIntroBtn?.addEventListener('click', () => playIntroCutscene());
 
   window.addEventListener('keydown', (e) => {
-    if (gameState === 'intro' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
+    if ((introCutsceneActive || gameState === 'intro') && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
       e.preventDefault();
-      closeIntroStory();
+      closeIntroCutscene();
       return;
     }
     if (gameState === 'boss_brief' && (e.code === 'Space' || e.code === 'Enter')) {
@@ -1352,10 +1515,9 @@ async function bootstrap() {
 
   loadLevelScene(1, 'solo');
   ui.setLoadingProgress(100, 'Ready to Swarm Dhaka!');
-  gameState = 'menu';
-  ui.setScreenState('menu');
   ui.hideLoading();
   animate();
+  playIntroCutscene();
 }
 
 bootstrap();
