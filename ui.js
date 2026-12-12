@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { UPGRADE_CATALOG, SKIN_CATALOG } from './levels.js';
+import { LEVEL_CONFIGS, UPGRADE_CATALOG, SKIN_CATALOG } from './levels.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const SAVE_KEY = 'mosquito_dhaka_save_v1';
@@ -82,6 +82,10 @@ export function createUI() {
     endlessBadge: $('endlessBadge'),
     muteBtn: $('muteBtn'),
     timer: $('timer'),
+    wantedBar: $('wantedBar'),
+    wantedStars: document.querySelectorAll('#wantedStars .wstar'),
+    radarWrap: $('radarWrap'),
+    radarCanvas: $('radarCanvas'),
     hpText: $('hpText'),
     hpBar: $('hpBar'),
     energyText: $('energyText'),
@@ -128,6 +132,9 @@ export function createUI() {
     resultTag: $('resultTag'),
     resultTitle: $('resultTitle'),
     resultCopy: $('resultCopy'),
+    newspaperPhotoWrap: $('newspaperPhotoWrap'),
+    newspaperPhotoImg: $('newspaperPhotoImg'),
+    newspaperPhotoCaption: $('newspaperPhotoCaption'),
     bpEarnedBanner: $('bpEarnedBanner'),
     victoryPosterWrap: $('victoryPosterWrap'),
     victoryPosterCaption: $('victoryPosterCaption'),
@@ -152,9 +159,20 @@ export function createUI() {
     el.trollRing.style.strokeDashoffset = `${TROLL_CIRC}`;
   }
 
-  // Reusable projected speech bubble elements
+  // Reusable projected speech bubble & comic popup state
   const bubblePool = [];
+  const scannerTagPool = [];
+  const activePopups = new Set();
   const projVec = new THREE.Vector3();
+  const scannerWorldVec = new THREE.Vector3();
+  const radarCtx = el.radarCanvas ? el.radarCanvas.getContext('2d') : null;
+
+  if (el.levelSelect) {
+    for (const opt of el.levelSelect.options) {
+      const cfg = LEVEL_CONFIGS.find((l) => String(l.id) === opt.value);
+      if (cfg) opt.textContent = cfg.label;
+    }
+  }
 
   function persist() {
     try {
@@ -320,13 +338,14 @@ export function createUI() {
     if (!el.toast) return;
     el.toast.textContent = msg;
     el.toast.classList.toggle('crimson', variant === 'crimson');
+    el.toast.classList.toggle('success', variant === 'success');
     el.toast.style.opacity = '1';
     el.toast.style.transform = 'translate(-50%, 0)';
     clearTimeout(toastTimeout);
     toastTimeout = setTimeout(() => {
       el.toast.style.opacity = '0';
       el.toast.style.transform = 'translate(-50%, -10px)';
-    }, variant === 'crimson' ? 3200 : 2400);
+    }, variant === 'crimson' || variant === 'success' ? 3400 : 2400);
   }
 
   function triggerDamageFlash() {
@@ -381,6 +400,9 @@ export function createUI() {
       if (el.smokeOverlay) el.smokeOverlay.style.opacity = '0';
       if (el.damageOverlay) el.damageOverlay.style.opacity = '0';
       for (const b of bubblePool) b.style.display = 'none';
+      for (const tag of scannerTagPool) tag.style.display = 'none';
+      for (const p of activePopups) p.remove();
+      activePopups.clear();
     }
   }
 
@@ -421,6 +443,11 @@ export function createUI() {
     el.splitOverlay.style.display = mode === 'versus' ? 'block' : 'none';
     el.endlessBadge.style.display = mode === 'endless' ? 'block' : 'none';
     el.mobile.style.display = window.innerWidth < 700 ? 'flex' : 'none';
+    if (el.radarWrap) {
+      el.radarWrap.style.left = mode === 'versus' ? '16px' : '';
+      el.radarWrap.style.right = mode === 'versus' ? 'auto' : '';
+      el.radarWrap.style.top = mode === 'versus' ? '275px' : '';
+    }
 
     if (mode === 'solo') {
       el.objective.textContent = `LV ${levelConfig.id} · ${levelConfig.shortName}: Bite exposed skin, then lay eggs (${levelConfig.requiredBreedingSpots} spot${levelConfig.requiredBreedingSpots > 1 ? 's' : ''}).`;
@@ -448,34 +475,266 @@ export function createUI() {
       bubblePool.push(div);
     }
 
+    for (const div of bubblePool) {
+      div.style.display = 'none';
+    }
+
     const viewW = isSplitScreen ? window.innerWidth * 0.5 : window.innerWidth;
     const viewH = window.innerHeight;
+    const candidates = [];
 
-    for (let i = 0; i < bubblePool.length; i++) {
-      const div = bubblePool[i];
+    for (let i = 0; i < humans.length; i++) {
       const h = humans[i];
-      if (!h || h.ai.speechTimer <= 0 || !h.ai.speechText) {
-        div.style.display = 'none';
-        continue;
-      }
+      if (!h || h.ai.speechTimer <= 0 || !h.ai.speechText) continue;
 
       h.getHeadWorldPos(projVec);
-      projVec.y += 0.42;
+      projVec.y += 0.44;
       projVec.project(camera);
 
-      // Hide if behind camera
-      if (projVec.z > 1) {
-        div.style.display = 'none';
+      // Skip speakers behind camera or far off screen
+      if (projVec.z > 1 || Math.abs(projVec.x) > 1.06 || Math.abs(projVec.y) > 1.06) continue;
+
+      const sx = clamp((projVec.x * 0.5 + 0.5) * viewW, 88, viewW - 88);
+      const sy = clamp((-projVec.y * 0.5 + 0.5) * viewH, 60, viewH - 60);
+      const isHunter = !h.ai.isPedestrian;
+      const isAlerted = h.ai.state === 'SWATTING' || h.ai.state === 'WINDUP_SWAT' || h.ai.state === 'STUNNED_SLAP';
+      const priority = (isHunter ? 100 : 0) + (isAlerted ? 50 : 0) - projVec.z * 10;
+      candidates.push({
+        div: bubblePool[i],
+        text: h.ai.speechText,
+        timer: h.ai.speechTimer,
+        sx,
+        sy,
+        priority
+      });
+    }
+
+    candidates.sort((a, b) => b.priority - a.priority);
+
+    const shown = [];
+    for (const c of candidates) {
+      if (shown.length >= 2) break;
+      const overlaps = shown.some((s) => Math.abs(s.sx - c.sx) < 220 && Math.abs(s.sy - c.sy) < 56);
+      if (overlaps) continue;
+      c.div.textContent = c.text;
+      c.div.style.left = `${c.sx}px`;
+      c.div.style.top = `${c.sy}px`;
+      c.div.style.opacity = String(clamp(c.timer / 0.42, 0.08, 1).toFixed(2));
+      c.div.style.display = 'block';
+      shown.push(c);
+    }
+  }
+
+  function updateBloodScannerTags(humans, playerPos, camera, targetBloodGroup, isSplitScreen = false) {
+    if (!el.bubbleLayer) return;
+
+    while (scannerTagPool.length < humans.length) {
+      const tag = document.createElement('div');
+      tag.className = 'blood-group-tag breeding-tag';
+      tag.style.display = 'none';
+      el.bubbleLayer.appendChild(tag);
+      scannerTagPool.push(tag);
+    }
+
+    const viewW = isSplitScreen ? window.innerWidth * 0.5 : window.innerWidth;
+    const viewH = window.innerHeight;
+    for (let i = 0; i < scannerTagPool.length; i++) {
+      const tag = scannerTagPool[i];
+      const human = humans[i];
+      if (!targetBloodGroup || !human?.bloodGroup || !human.getHeadWorldPos) {
+        tag.style.display = 'none';
         continue;
       }
 
-      const sx = clamp((projVec.x * 0.5 + 0.5) * viewW, 75, viewW - 75);
-      const sy = clamp((-projVec.y * 0.5 + 0.5) * viewH, 55, viewH - 55);
-      div.textContent = h.ai.speechText;
-      div.style.left = `${sx}px`;
-      div.style.top = `${sy}px`;
-      div.style.display = 'block';
+      human.getHeadWorldPos(scannerWorldVec);
+      if (scannerWorldVec.distanceTo(playerPos) > 5.0) {
+        tag.style.display = 'none';
+        continue;
+      }
+
+      projVec.copy(scannerWorldVec);
+      projVec.y += 0.38;
+      projVec.project(camera);
+      if (Math.abs(projVec.z) > 1 || Math.abs(projVec.x) > 1.05 || Math.abs(projVec.y) > 1.05) {
+        tag.style.display = 'none';
+        continue;
+      }
+
+      const matches = human.bloodGroup === targetBloodGroup;
+      tag.textContent = `🩸 ${human.bloodGroup}\n${matches ? '✅ MATCH' : 'NO MATCH'}`;
+      tag.classList.toggle('match', matches);
+      tag.classList.toggle('mismatch', !matches);
+      const tagMargin = Math.min(viewW * 0.5, Math.min(62, window.innerWidth * 0.19));
+      const screenX = clamp((projVec.x * 0.5 + 0.5) * viewW, tagMargin, viewW - tagMargin);
+      tag.style.left = `${screenX}px`;
+      tag.style.top = `${(-projVec.y * 0.5 + 0.5) * viewH}px`;
+      tag.style.display = 'block';
     }
+  }
+
+  function spawnComicPopup(worldPos, text, variant = 'bite', camera = null, isSplitScreen = false) {
+    if (!el.bubbleLayer) return;
+    if (activePopups.size >= 10) {
+      const oldest = activePopups.values().next().value;
+      if (oldest) {
+        oldest.remove();
+        activePopups.delete(oldest);
+      }
+    }
+
+    const viewW = isSplitScreen ? window.innerWidth * 0.5 : window.innerWidth;
+    const viewH = window.innerHeight;
+    let sx = viewW * 0.5 + (Math.random() - 0.5) * 44;
+    let sy = viewH * 0.42 + (Math.random() - 0.5) * 26;
+
+    if (worldPos && camera) {
+      projVec.copy(worldPos);
+      projVec.y += 0.25;
+      projVec.project(camera);
+      if (projVec.z <= 1 && Math.abs(projVec.x) <= 1.15 && Math.abs(projVec.y) <= 1.15) {
+        sx = clamp((projVec.x * 0.5 + 0.5) * viewW, 64, viewW - 64);
+        sy = clamp((-projVec.y * 0.5 + 0.5) * viewH, 52, viewH - 64);
+      }
+    }
+
+    const node = document.createElement('div');
+    node.className = `comic-popup ${variant}`;
+    node.textContent = text;
+    node.style.left = `${sx}px`;
+    node.style.top = `${sy}px`;
+    el.bubbleLayer.appendChild(node);
+    activePopups.add(node);
+
+    const clean = () => {
+      node.remove();
+      activePopups.delete(node);
+    };
+    node.addEventListener('animationend', clean, { once: true });
+    setTimeout(clean, 1050);
+  }
+
+  function updateRadar(playerPos, playerYaw, spots = [], humans = [], targetBloodGroup = null, elapsed = 0) {
+    if (!radarCtx || !el.radarCanvas) return;
+    const w = el.radarCanvas.width;
+    const h = el.radarCanvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const outerR = w * 0.47;
+    const worldRange = 28;
+    const scale = outerR / worldRange;
+
+    radarCtx.clearRect(0, 0, w, h);
+
+    // Circular background & subtle range rings
+    radarCtx.save();
+    radarCtx.beginPath();
+    radarCtx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    radarCtx.fillStyle = 'rgba(8, 20, 15, 0.88)';
+    radarCtx.fill();
+    radarCtx.clip();
+
+    radarCtx.strokeStyle = 'rgba(168, 224, 99, 0.22)';
+    radarCtx.lineWidth = 1;
+    for (const frac of [0.35, 0.7]) {
+      radarCtx.beginPath();
+      radarCtx.arc(cx, cy, outerR * frac, 0, Math.PI * 2);
+      radarCtx.stroke();
+    }
+    radarCtx.beginPath();
+    radarCtx.moveTo(cx, cy - outerR);
+    radarCtx.lineTo(cx, cy + outerR);
+    radarCtx.moveTo(cx - outerR, cy);
+    radarCtx.lineTo(cx + outerR, cy);
+    radarCtx.stroke();
+
+    // Forward FOV wedge
+    radarCtx.fillStyle = 'rgba(168, 224, 99, 0.10)';
+    radarCtx.beginPath();
+    radarCtx.moveTo(cx, cy);
+    radarCtx.arc(cx, cy, outerR, -Math.PI * 0.72, -Math.PI * 0.28);
+    radarCtx.closePath();
+    radarCtx.fill();
+
+    const sinY = Math.sin(playerYaw);
+    const cosY = Math.cos(playerYaw);
+    const projectPoint = (wx, wz) => {
+      const dx = wx - playerPos.x;
+      const dz = wz - playerPos.z;
+      const fwdDist = -sinY * dx - cosY * dz;
+      const rightDist = cosY * dx - sinY * dz;
+      let rx = rightDist * scale;
+      let ry = -fwdDist * scale;
+      const len = Math.hypot(rx, ry);
+      const maxDotR = outerR - 6;
+      if (len > maxDotR && len > 0.001) {
+        rx = (rx / len) * maxDotR;
+        ry = (ry / len) * maxDotR;
+      }
+      return [cx + rx, cy + ry];
+    };
+
+    // 1. Active green breeding spots
+    for (const s of spots) {
+      if (!s.active || s.eggsLaid) continue;
+      const [px, py] = projectPoint(s.x, s.z);
+      radarCtx.fillStyle = '#5bff88';
+      radarCtx.beginPath();
+      radarCtx.arc(px, py, 3.8, 0, Math.PI * 2);
+      radarCtx.fill();
+      radarCtx.strokeStyle = 'rgba(16, 48, 24, 0.9)';
+      radarCtx.lineWidth = 1.2;
+      radarCtx.stroke();
+    }
+
+    // 2. Pulsing gold target blood-group humans (Levels 3-4)
+    if (targetBloodGroup) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 7.5);
+      for (const human of humans) {
+        if (human.bloodGroup !== targetBloodGroup) continue;
+        const [px, py] = projectPoint(human.root.position.x, human.root.position.z);
+        radarCtx.strokeStyle = `rgba(255, 220, 74, ${(0.85 - pulse * 0.55).toFixed(2)})`;
+        radarCtx.lineWidth = 1.6;
+        radarCtx.beginPath();
+        radarCtx.arc(px, py, 4.5 + pulse * 3.8, 0, Math.PI * 2);
+        radarCtx.stroke();
+        radarCtx.fillStyle = '#ffd84d';
+        radarCtx.beginPath();
+        radarCtx.arc(px, py, 3.4, 0, Math.PI * 2);
+        radarCtx.fill();
+      }
+    }
+
+    // 3. Red dots for hunters (Uncle, Aunty, Fogging Boss)
+    for (const human of humans) {
+      if (human.ai?.isPedestrian) continue;
+      const [px, py] = projectPoint(human.root.position.x, human.root.position.z);
+      radarCtx.fillStyle = '#ff4b4b';
+      radarCtx.beginPath();
+      radarCtx.arc(px, py, 4.4, 0, Math.PI * 2);
+      radarCtx.fill();
+      radarCtx.strokeStyle = '#ffffff';
+      radarCtx.lineWidth = 1.1;
+      radarCtx.stroke();
+    }
+
+    // Player center pointer (pointing UP)
+    radarCtx.fillStyle = '#efffd8';
+    radarCtx.beginPath();
+    radarCtx.moveTo(cx, cy - 5.5);
+    radarCtx.lineTo(cx - 4.0, cy + 4.0);
+    radarCtx.lineTo(cx, cy + 1.8);
+    radarCtx.lineTo(cx + 4.0, cy + 4.0);
+    radarCtx.closePath();
+    radarCtx.fill();
+
+    radarCtx.restore();
+
+    // Outer metallic ring
+    radarCtx.strokeStyle = 'rgba(168, 224, 99, 0.55)';
+    radarCtx.lineWidth = 2;
+    radarCtx.beginPath();
+    radarCtx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    radarCtx.stroke();
   }
 
   function updateHUD(dt, data) {
@@ -500,10 +759,25 @@ export function createUI() {
       smokeExposure,
       invulnTimer,
       gustActive,
+      powerOut = false,
+      sprayActive = false,
+      addaAlertActive = false,
       rageTimer = 0,
+      wantedStars = 0,
       endlessWave,
       endlessScore
     } = data;
+
+    if (el.wantedStars && el.wantedStars.length) {
+      const litCount = clamp(Math.round(wantedStars), 0, 5);
+      el.wantedStars.forEach((starEl, idx) => {
+        starEl.classList.toggle('lit', idx < litCount);
+      });
+    }
+
+    const bloodMissionActive = mode === 'solo' && Boolean(levelConfig.targetBloodGroup);
+    el.hud.classList.toggle('blood-mission-active', bloodMissionActive);
+    el.objective.classList.toggle('blood-mission', bloodMissionActive);
 
     el.hpText.textContent = `${Math.round(hp)}%`;
     el.hpBar.style.width = `${clamp(hp, 0, 100)}%`;
@@ -532,12 +806,22 @@ export function createUI() {
           ? `BLOOD FULL! Right-Click near a BREEDING SPOT (+40 BP) · Eggs Laid: ${eggsLaid}`
           : `ENDLESS WAVE ${endlessWave} · Right-Click skin to Bite (+15 BP) or Ear-Buzz Troll (+25 BP)!`;
     } else if (mode === 'solo') {
-      const gustTag = gustActive ? ' · 🌬️ MONSOON GUST!' : '';
+      const gustTag = gustActive
+        ? (levelConfig.theme === 'dhanmondi_lake' ? ' · 🍃 লেকের বাতাস' : ' · 🌬️ MONSOON GUST!')
+        : '';
+      const powerTag =
+        levelConfig.theme === 'mess_room'
+          ? (powerOut ? ' · ⚡ লোডশেডিং (ফ্যান বন্ধ!)' : ' · 🌀 ফ্যান চালু')
+          : '';
+      const sprayTag = levelConfig.theme === 'hospital_ward' && sprayActive ? ' · 🧴 স্প্রে চলছে' : '';
+      const addaTag = levelConfig.theme === 'tong_adda' && addaAlertActive ? ' · 🔥 আড্ডায় হইচই! অন্য বেঞ্চে যাও' : '';
       const rageTag = rageTimer > 0 ? ` · 🔥 RAGE ${rageTimer.toFixed(1)}s` : '';
-      if (blood >= 100) {
-        el.objective.textContent = `BLOOD FULL! Right-Click (or E) near a BREEDING SPOT · Eggs Laid: ${eggsLaid}/${requiredBreedingSpots} (${activeUnlaidCount} pots open)${gustTag}${rageTag}`;
+      if (levelConfig.targetBloodGroup) {
+        el.objective.textContent = `LV ${levelConfig.id} • Target Blood: ${levelConfig.targetBloodGroup} (${Math.round(blood)}/100%) • Eggs: ${eggsLaid}/${requiredBreedingSpots}${gustTag}${powerTag}${sprayTag}${addaTag}${rageTag}`;
+      } else if (blood >= 100) {
+        el.objective.textContent = `BLOOD FULL! Right-Click (or E) near a BREEDING SPOT · Eggs Laid: ${eggsLaid}/${requiredBreedingSpots} (${activeUnlaidCount} pots open)${gustTag}${powerTag}${sprayTag}${addaTag}${rageTag}`;
       } else {
-        el.objective.textContent = `LV ${levelConfig.id} (${levelConfig.difficulty}) · Right-Click (or E) exposed skin to Bite! · Eggs: ${eggsLaid}/${requiredBreedingSpots}${gustTag}${rageTag}`;
+        el.objective.textContent = `LV ${levelConfig.id} (${levelConfig.difficulty}) · Right-Click (or E) exposed skin to Bite! · Eggs: ${eggsLaid}/${requiredBreedingSpots}${gustTag}${powerTag}${sprayTag}${addaTag}${rageTag}`;
       }
     } else {
       el.objective.textContent = `1v1 LOCAL · P1 Bites: ${bites}/3 · Swats taken: ${swats}/3 · Active spots: ${activeUnlaidCount}`;
@@ -592,12 +876,42 @@ export function createUI() {
     setScreenState('result');
     el.resultTag.textContent =
       mode === 'endless'
-        ? 'ENDLESS DHAKA CHAOS — REPORT'
+        ? 'এন্ডলেস ঢাকা সংস্করণ'
         : win
-          ? 'SURVIVAL REPORT — VICTORY'
-          : 'SURVIVAL REPORT — DEFEAT';
-    el.resultTitle.textContent = funnyTitle;
-    el.resultCopy.textContent = reason;
+          ? `মিশন ${levelId} বিজয়`
+          : 'মিশন ব্যর্থ';
+
+    if (el.resultTitle) {
+      el.resultTitle.classList.remove('defeat', 'victory');
+      if (win) {
+        el.resultTitle.classList.add('victory');
+        el.resultTitle.textContent =
+          mode === 'versus'
+            ? 'এক মশার তাণ্ডবেই মানুষ কুপোকাত — নগরজুড়ে আতঙ্ক!'
+            : 'এক মশার কামড়েই হাসপাতালে রোগীর ভিড়, আতঙ্কে নগরবাসী!';
+      } else {
+        el.resultTitle.classList.add('defeat');
+        el.resultTitle.textContent = 'ইলেকট্রিক র‍্যাকেটের এক শটেই কুপোকাত কুখ্যাত এডিস মশা!';
+      }
+    }
+
+    el.resultCopy.textContent = funnyTitle && funnyTitle !== el.resultTitle.textContent
+      ? `${funnyTitle} — ${reason}`
+      : reason;
+
+    if (el.newspaperPhotoWrap) {
+      const showHospitalPhoto = Boolean(win && !showVictoryPoster);
+      el.newspaperPhotoWrap.style.display = showHospitalPhoto ? 'block' : 'none';
+      if (showHospitalPhoto && el.newspaperPhotoImg) {
+        const isWard = levelId >= 3;
+        el.newspaperPhotoImg.src = isWard ? './assets/hospital_ward.jpg.jpg' : './assets/hospital_veranda.jpg.jpg';
+        if (el.newspaperPhotoCaption) {
+          el.newspaperPhotoCaption.textContent = isWard
+            ? 'ফাইল ছবি: হাসপাতালের ওয়ার্ডে রোগীদের উপচে পড়া ভিড় ও মশারির সারি!'
+            : 'ফাইল ছবি: ঢাকার হাসপাতালের বারান্দায় মশারি টানিয়ে চলছে চিকিৎসা!';
+        }
+      }
+    }
 
     if (el.bpEarnedBanner) {
       el.bpEarnedBanner.textContent = `🩸 +${bpEarned} Blood Points Earned (Total: ${save.bp} BP)`;
@@ -614,6 +928,10 @@ export function createUI() {
 
     if (el.nextLevelBtn) {
       el.nextLevelBtn.style.display = win && mode === 'solo' && hasNextLevel ? 'block' : 'none';
+      el.nextLevelBtn.textContent = 'পরবর্তী মিশন ▶';
+    }
+    if (el.againBtn) {
+      el.againBtn.textContent = win ? 'আবার খেলুন (Replay)' : 'আবার উড়ুন (Retry)';
     }
 
     if (el.resultStats && stats) {
@@ -646,6 +964,9 @@ export function createUI() {
     showBossAlert,
     setupForMode,
     updateSpeechBubbles,
+    updateBloodScannerTags,
+    spawnComicPopup,
+    updateRadar,
     updateHUD,
     showResult
   };

@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
@@ -18,6 +19,7 @@
   }
   </script>
 </head>
+
 <body>
   <div id="game"></div>
   <div class="grain"></div>
@@ -53,7 +55,8 @@
       </div>
 
       <p class="subtitle">
-        Soar through golden-hour Dhaka streets and monsoon rooftops. Troll Uncle &amp; Aunty with ear-buzzes, grab one-tap blood bites, unlock mosquito skins &amp; upgrades, and lay eggs in stagnant water.
+        Soar through sunlit Dhaka streets, a warm-afternoon park, and monsoon rooftops. Troll Uncle &amp; Aunty with
+        ear-buzzes, grab one-tap blood bites, unlock mosquito skins &amp; upgrades, and lay eggs in stagnant water.
       </p>
       <div class="rule"></div>
 
@@ -62,8 +65,8 @@
           <label for="levelSelect">Mission / Dhaka Location</label>
           <select id="levelSelect">
             <option value="1">01 — Dhaka Sunset Rooftop &amp; Lush Trees (Easy)</option>
-            <option value="2">02 — Footpath Fuchka Cart &amp; Green CNG (Normal)</option>
-            <option value="3">03 — Load-Shedding Park Walkway &amp; Generator (Medium)</option>
+            <option value="2">02 — Bright Sunny Dhaka Fuchka Street (Normal)</option>
+            <option value="3">03 — Dhaka Tong Tea Stall Adda (Medium)</option>
             <option value="4">04 — Old Dhaka Haji Nanna Biriyani Goli (Hard)</option>
             <option value="5">05 — Farmgate Metro Rail &amp; Rainy Overbridge (Boss · Expert)</option>
           </select>
@@ -135,7 +138,16 @@
 
     <div class="hud-top">
       <div class="brand-chip">MOSQUITO SURVIVAL <span style="color:#a8e063">/ DHAKA</span></div>
-      <div class="objective" id="objective">MISSION: Bite exposed skin, then lay eggs in a water pot.</div>
+      <div class="hud-center-col">
+        <div class="objective" id="objective">MISSION: Bite exposed skin, then lay eggs in a water pot.</div>
+        <div id="wantedBar" class="wanted-bar" aria-label="Dengue Alert Level">
+          <span class="wanted-label">ডেঙ্গু অ্যালার্ট</span>
+          <div id="wantedStars" class="wanted-stars">
+            <span class="wstar">★</span><span class="wstar">★</span><span class="wstar">★</span><span
+              class="wstar">★</span><span class="wstar">★</span>
+          </div>
+        </div>
+      </div>
       <div class="hud-top-right">
         <div class="endless-chip" id="endlessBadge" style="display:none">WAVE 1 · 0 PTS</div>
         <button id="muteBtn" class="mute-btn" type="button" title="Toggle Audio">🔊</button>
@@ -145,22 +157,38 @@
 
     <label class="sensitivity-control" for="sensitivity" title="Press ESC to pause and release cursor">
       <span>Mouse Sensitivity</span>
-      <input id="sensitivity" type="range" min="0.001" max="0.010" step="0.0005" value="0.003" aria-label="Mouse look sensitivity" />
+      <input id="sensitivity" type="range" min="0.001" max="0.010" step="0.0005" value="0.003"
+        aria-label="Mouse look sensitivity" />
       <output id="sensitivityValue" for="sensitivity">0.003</output>
     </label>
+
+    <div id="radarWrap" class="radar-wrap">
+      <canvas id="radarCanvas" width="136" height="136"></canvas>
+      <div class="radar-legend">
+        <span class="leg-pot">● টব</span>
+        <span class="leg-gold">● রক্ত</span>
+        <span class="leg-danger">● বিপদ</span>
+      </div>
+    </div>
 
     <div class="stat-panel">
       <div class="statbox">
         <div class="statline"><span>Health</span><span id="hpText">100%</span></div>
-        <div class="bar"><div class="fill hp" id="hpBar"></div></div>
+        <div class="bar">
+          <div class="fill hp" id="hpBar"></div>
+        </div>
       </div>
       <div class="statbox">
         <div class="statline"><span>Energy · Landed to Recharge</span><span id="energyText">100%</span></div>
-        <div class="bar"><div class="fill energy" id="energyBar"></div></div>
+        <div class="bar">
+          <div class="fill energy" id="energyBar"></div>
+        </div>
       </div>
       <div class="statbox">
         <div class="statline"><span>Blood / Bites</span><span id="bloodText">0%</span></div>
-        <div class="bar"><div class="fill blood" id="bloodBar"></div></div>
+        <div class="bar">
+          <div class="fill blood" id="bloodBar"></div>
+        </div>
       </div>
     </div>
 
@@ -175,10 +203,25 @@
     <div id="actionPrompt">Right-Click to Bite!</div>
 
     <div id="toast"></div>
-    <div class="hint" id="hint">WASD fly · Space/C up/down · Shift dash · Right-Click (or E) — One-tap bite / lay eggs</div>
+    <div class="hint" id="hint">WASD fly · Space/C up/down · Shift dash · Right-Click (or E) — One-tap bite / lay eggs
+    </div>
+
+    <div id="hudNewsTicker" class="hud-news-ticker">
+      <span class="hud-ticker-badge">ঢাকা সংবাদ</span>
+      <div class="hud-ticker-viewport">
+        <div class="hud-ticker-track">
+          ব্রেকিং নিউজ: রাজধানীর আকাশে হঠাৎ ভোঁ ভোঁ শব্দ, আতঙ্কে র‍্যাকেট হাতে নামলেন আঙ্কেল-আন্টি • চিকিৎসকদের পরামর্শ:
+          ফুলের টব, পরিত্যক্ত টায়ার ও জমানো পরিষ্কার পানি নিয়মিত ফেলে দিন • পুরান ঢাকা ও ফার্মগেটে ডাবল কয়েল জ্বালিয়েও
+          মশার হাত থেকে রেহাই মিলছে না • মশার কানে ভনভন শব্দের জেরে নিজের গালেই চড় মারলেন একাধিক পথচারী! • ব্রেকিং নিউজ:
+          রাজধানীর আকাশে হঠাৎ ভোঁ ভোঁ শব্দ, আতঙ্কে র‍্যাকেট হাতে নামলেন আঙ্কেল-আন্টি!
+        </div>
+      </div>
+    </div>
 
     <div id="mobile">
-      <div class="stick" id="stick"><div class="nub" id="nub"></div></div>
+      <div class="stick" id="stick">
+        <div class="nub" id="nub"></div>
+      </div>
       <div class="touch-actions">
         <button data-hold="up">UP</button>
         <button data-hold="down">DOWN</button>
@@ -250,13 +293,27 @@
     </div>
   </section>
 
-  <!-- Result Modal -->
+  <!-- Result Modal ("দৈনিক ঢাকা বার্তা" Satire Newspaper Front Page) -->
   <section id="result" class="screen" style="display:none">
-    <div class="result-card">
-      <div class="eyebrow" id="resultTag">MISSION REPORT</div>
-      <h2 id="resultTitle">Mission complete</h2>
-      <p id="resultCopy"></p>
-      <div class="bp-earned" id="bpEarnedBanner">🩸 +0 Blood Points Earned</div>
+    <div class="result-card newspaper-card">
+      <div class="paper-masthead">
+        <div class="paper-meta-row">
+          <span>ঢাকা সংস্করণ • বিশেষ মশা সংখ্যা</span>
+          <span id="resultTag" class="paper-edition-tag">MISSION REPORT</span>
+          <span>মূল্য: ২ ফোঁটা রক্ত</span>
+        </div>
+        <div class="paper-title">দৈনিক ঢাকা বার্তা</div>
+        <div class="paper-rule-double"></div>
+      </div>
+
+      <h2 id="resultTitle" class="paper-headline">Mission complete</h2>
+      <p id="resultCopy" class="paper-lead"></p>
+
+      <div id="newspaperPhotoWrap" class="newspaper-photo-wrap" style="display:none">
+        <img id="newspaperPhotoImg" src="./assets/hospital_veranda.jpg.jpg" alt="Daily Dhaka Barta Hospital Scene" />
+        <div id="newspaperPhotoCaption" class="newspaper-photo-caption"></div>
+      </div>
+
       <div id="victoryPosterWrap" class="victory-poster-wrap" style="display:none">
         <div class="victory-poster-frame">
           <img class="victory-poster-img" src="./assets/swarm_dhaka.jpg.jpg" alt="Dhaka Conquered Victory Poster" />
@@ -264,14 +321,17 @@
         </div>
         <div id="victoryPosterCaption" class="victory-poster-caption"></div>
       </div>
+
+      <div class="bp-earned" id="bpEarnedBanner">🩸 +0 Blood Points Earned</div>
       <div class="result-stats" id="resultStats"></div>
-      <div class="awareness">
+      <div class="awareness paper-awareness">
         <b>ডেঙ্গু সচেতনতা বার্তা</b><br>
-        এডিস মশা জমে থাকা পরিষ্কার পানিতে বংশবৃদ্ধি করে। ফুলের টব, ডাবের খোসা, পরিত্যক্ত টায়ার ও ছাদের পানির ট্যাংক নিয়মিত পরিষ্কার রাখুন। সপ্তাহে অন্তত একবার বাড়ির চারপাশ পরীক্ষা করুন।
+        এডিস মশা জমে থাকা পরিষ্কার পানিতে বংশবৃদ্ধি করে। ফুলের টব, ডাবের খোসা, পরিত্যক্ত টায়ার ও ছাদের পানির ট্যাংক
+        নিয়মিত পরিষ্কার রাখুন। সপ্তাহে অন্তত একবার বাড়ির চারপাশ পরীক্ষা করুন।
       </div>
       <div class="result-actions">
-        <button id="nextLevelBtn" class="primary" style="margin:0;display:none">Next Level ▶</button>
-        <button id="againBtn" class="primary" style="margin:0">Restart</button>
+        <button id="nextLevelBtn" class="primary" style="margin:0;display:none">পরবর্তী মিশন ▶</button>
+        <button id="againBtn" class="primary" style="margin:0">আবার উড়ুন (Retry)</button>
         <button id="menuBtn" class="secondary">Main menu</button>
       </div>
     </div>
@@ -285,4 +345,5 @@
 
   <script type="module" src="./main.js"></script>
 </body>
+
 </html>

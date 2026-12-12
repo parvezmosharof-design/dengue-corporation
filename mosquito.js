@@ -140,6 +140,8 @@ export function createMosquito() {
   }
 
   const antennae = [];
+  const antennaBarbGeo = new THREE.CylinderGeometry(0.001, 0.004, 0.064, 4);
+  const antennaAxis = new THREE.Vector3(0, 1, 0);
   for (const side of [-1, 1]) {
     const ant = new THREE.Group();
     ant.position.set(side * 0.038, 0.06, -0.075);
@@ -151,10 +153,19 @@ export function createMosquito() {
     ant.add(shaft);
 
     for (let w = 0; w < 5; w++) {
-      const whorl = new THREE.Mesh(new THREE.ConeGeometry(0.025 - w * 0.0035, 0.036, 7), ivoryBand);
-      whorl.position.y = 0.04 + w * 0.044;
-      whorl.rotation.x = Math.PI;
-      ant.add(whorl);
+      const y = 0.04 + w * 0.044;
+      for (let bristle = 0; bristle < 6; bristle++) {
+        const angle = (bristle / 6) * Math.PI * 2;
+        const direction = new THREE.Vector3(
+          Math.cos(angle) * 0.72,
+          0.38,
+          Math.sin(angle) * 0.72
+        ).normalize();
+        const seta = new THREE.Mesh(antennaBarbGeo, ivoryBand);
+        seta.position.set(direction.x * 0.022, y, direction.z * 0.022);
+        seta.quaternion.setFromUnitVectors(antennaAxis, direction);
+        ant.add(seta);
+      }
     }
     antennae.push(ant);
   }
@@ -478,6 +489,15 @@ export function createMosquito() {
   }
 
   setSkin('classic');
+
+  root.traverse((obj) => {
+    obj.userData.isPlayerMosquito = true;
+    if (obj.isMesh && (obj.material === wingMat || obj.material === blurWingMat)) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      obj.userData.excludeFromAO = true;
+    }
+  });
 
   return {
     root,

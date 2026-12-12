@@ -19,6 +19,8 @@ export function createAudioEngine() {
   let sizzleGain = null;
   let ambienceGain = null;
   let ambienceFilter = null;
+  let trafficGain = null;
+  let trafficFilter = null;
 
   let heartbeatCooldown = 0;
   let streetCueTimer = 5.0;
@@ -100,6 +102,19 @@ export function createAudioEngine() {
       ambienceFilter.connect(ambienceGain);
       ambienceGain.connect(master);
       windSrc.start();
+
+      const trafficSrc = ctx.createBufferSource();
+      trafficSrc.buffer = noiseBuf;
+      trafficSrc.loop = true;
+      trafficFilter = ctx.createBiquadFilter();
+      trafficFilter.type = 'lowpass';
+      trafficFilter.frequency.value = 185;
+      trafficGain = ctx.createGain();
+      trafficGain.gain.value = 0;
+      trafficSrc.connect(trafficFilter);
+      trafficFilter.connect(trafficGain);
+      trafficGain.connect(master);
+      trafficSrc.start();
     }
 
     if (ctx && ctx.state === 'suspended') {
@@ -135,7 +150,7 @@ export function createAudioEngine() {
         filt.type = 'bandpass';
         filt.frequency.value = 950;
         g.gain.setValueAtTime(0.001, now + offset);
-        g.gain.linearRampToValueAtTime(0.045, now + offset + 0.02);
+        g.gain.linearRampToValueAtTime(0.026, now + offset + 0.02);
         g.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
         osc.connect(filt);
         filt.connect(g);
@@ -156,7 +171,7 @@ export function createAudioEngine() {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(2250, now + offset);
       g.gain.setValueAtTime(0.001, now + offset);
-      g.gain.linearRampToValueAtTime(0.08, now + offset + 0.01);
+      g.gain.linearRampToValueAtTime(0.05, now + offset + 0.01);
       g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.22);
       osc.connect(g);
       g.connect(master);
@@ -210,6 +225,7 @@ export function createAudioEngine() {
       buzzGain.gain.setTargetAtTime(0, now, 0.08);
       sizzleGain.gain.setTargetAtTime(0, now, 0.08);
       ambienceGain.gain.setTargetAtTime(0, now, 0.15);
+      trafficGain.gain.setTargetAtTime(0, now, 0.15);
       return;
     }
 
@@ -229,13 +245,16 @@ export function createAudioEngine() {
     const baseAmbience = theme === 'farmgate_metro' ? 0.065 : theme === 'loadshedding_park' ? 0.04 : 0.032;
     ambienceGain.gain.setTargetAtTime(gustActive ? 0.13 : baseAmbience, now, 0.25);
     ambienceFilter.frequency.setTargetAtTime(gustActive ? 860 : (theme === 'farmgate_metro' ? 620 : 400), now, 0.25);
+    const trafficLevel = theme === 'farmgate_metro' ? 0.028 : theme === 'rooftop_dusk' ? 0.009 : 0.019;
+    trafficGain.gain.setTargetAtTime(trafficLevel, now, 0.65);
+    trafficFilter.frequency.setTargetAtTime(theme === 'farmgate_metro' ? 230 : 185, now, 0.65);
 
-    // Street soundscape (CNG horn & rickshaw bell) across Dhaka scenes + rain thunder in Farmgate
-    if (theme !== 'rooftop_dusk') {
+    // Distant horns and bells accompany the traffic in street scenes and below the rooftop.
+    if (['rooftop_dusk', 'fuchka_street', 'biriyani_goli', 'farmgate_metro'].includes(theme)) {
       streetCueTimer -= dt;
       if (streetCueTimer <= 0) {
-        streetCueTimer = (theme === 'fuchka_street' || theme === 'farmgate_metro' ? 5.2 : 7.8) + Math.random() * 6.5;
-        if (Math.random() < 0.55) playCNGHorn();
+        streetCueTimer = (theme === 'rooftop_dusk' ? 13 : 10) + Math.random() * 10;
+        if (Math.random() < 0.42) playCNGHorn();
         else playRickshawBell();
       }
     }
@@ -424,6 +443,24 @@ export function createAudioEngine() {
     }
   }
 
+  function playBloodMatchChime() {
+    if (!ctx || muted) return;
+    const now = ctx.currentTime;
+    for (const [offset, frequency] of [[0, 659.25], [0.09, 783.99], [0.18, 1046.5]]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(frequency, now + offset);
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.linearRampToValueAtTime(0.16, now + offset + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.32);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.34);
+    }
+  }
+
   function playNewsJingle() {
     init();
     if (!ctx || muted) return;
@@ -606,6 +643,49 @@ export function createAudioEngine() {
     finaleNodes = null;
   }
 
+  function playBiteSip() {
+    if (!ctx || muted) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.11);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g);
+    g.connect(master);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  function playSwatMiss() {
+    if (!ctx || muted) return;
+    const now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 0.18);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI);
+      ch[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(750, now);
+    bp.frequency.exponentialRampToValueAtTime(260, now + 0.17);
+    bp.Q.value = 1.3;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(master);
+    src.start(now);
+  }
+
   return {
     init,
     setMuted,
@@ -614,9 +694,12 @@ export function createAudioEngine() {
     playChargeTelegraph,
     playZap,
     playSlap,
+    playSwatMiss,
+    playBiteSip,
     playSplash,
     playEggLayChime,
     playRewardChime,
+    playBloodMatchChime,
     playNewsJingle,
     playBossSiren,
     playRageTrigger,

@@ -62,6 +62,7 @@ export function createFlightController({
   const camPos = new THREE.Vector3(-6, 1.85, 9.0);
   const camLook = new THREE.Vector3(-6, 1.45, 7.5);
   const raycaster = new THREE.Raycaster();
+  raycaster.layers.enable(1);
   const normalMatrix = new THREE.Matrix3();
 
   const streakCount = 44;
@@ -75,6 +76,10 @@ export function createFlightController({
   const streaks = new THREE.InstancedMesh(streakGeo, streakMat, streakCount);
   streaks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   streaks.frustumCulled = false;
+  streaks.castShadow = false;
+  streaks.receiveShadow = false;
+  streaks.visible = false;
+  streaks.userData.excludeFromAO = true;
   scene.add(streaks);
 
   const streakPool = Array.from({ length: streakCount }, () => ({
@@ -86,6 +91,14 @@ export function createFlightController({
     speed: 11 + Math.random() * 8
   }));
   const dummy = new THREE.Object3D();
+  dummy.position.set(0, -100, 0);
+  dummy.scale.setScalar(0.001);
+  dummy.updateMatrix();
+  for (let i = 0; i < streakCount; i++) {
+    streaks.setMatrixAt(i, dummy.matrix);
+  }
+  streaks.instanceMatrix.needsUpdate = true;
+  streaks.computeBoundingSphere();
 
   const fwd = new THREE.Vector3();
   const right = new THREE.Vector3();
@@ -293,7 +306,7 @@ export function createFlightController({
 
   function reset() {
     clearKeys();
-    const b = env.bounds || { minX: -20, maxX: 20, minZ: -16, maxZ: 16, ceilingY: 11.6, isIndoor: false };
+    const b = env.bounds || { minX: -30.5, maxX: 30.5, minZ: -24.65, maxZ: 24.65, ceilingY: 16.7, isIndoor: false };
     const spawnX = b.isIndoor ? 0 : -6;
     const spawnY = b.isIndoor ? 1.15 : 1.45;
     const spawnZ = b.isIndoor ? b.maxZ - 1.9 : 7.5;
@@ -517,7 +530,7 @@ export function createFlightController({
 
     state.pos.addScaledVector(state.vel, dt);
     env.resolveBoundsAndObstacles(state.pos, 0.10);
-    const maxFlightY = (env.bounds?.ceilingY ?? 11.62) - 0.12;
+    const maxFlightY = (env.bounds?.ceilingY ?? 16.7) - 0.12;
     state.pos.y = clamp(state.pos.y, LANDED_OFFSET, maxFlightY);
 
     const speed = state.vel.length();
@@ -579,37 +592,45 @@ export function createFlightController({
     const chaseUp = state.isBiting ? 0.28 : state.landed ? 0.26 : 0.34;
     const sideOffset = state.isBiting ? 0.38 : 0;
 
+    const camMaxY = (env.bounds?.ceilingY ?? 17.0) - 0.22;
     idealCam
       .copy(state.pos)
       .addScaledVector(fwd, -chaseBack)
       .addScaledVector(right, sideOffset)
       .addScaledVector(UP, chaseUp);
-    const camMaxY = (env.bounds?.ceilingY ?? 12.2) - 0.22;
     idealCam.y = clamp(idealCam.y, 0.18, camMaxY);
 
     combinedCameraColliders.length = 0;
-    combinedCameraColliders.push(...env.cameraColliders);
+    for (const c of env.cameraColliders) {
+      if (!c || c.userData?.isGround || c.userData?.isPlayerMosquito) continue;
+      combinedCameraColliders.push(c);
+    }
     for (const h of humansRef) {
       if (h.cameraMeshes) combinedCameraColliders.push(...h.cameraMeshes);
     }
 
     rayDir.subVectors(idealCam, state.pos);
     const idealDist = rayDir.length();
+    let cameraObstructed = false;
     if (idealDist > 0.01) {
       rayDir.divideScalar(idealDist);
       raycaster.set(state.pos, rayDir);
-      raycaster.near = 0.02;
+      raycaster.near = 0.001;
       raycaster.far = idealDist;
+      for (const collider of combinedCameraColliders) collider.updateWorldMatrix(true, false);
       const hits = raycaster.intersectObjects(combinedCameraColliders, false);
       if (hits.length > 0) {
-        const safeDist = Math.max(0.28, hits[0].distance - 0.16);
+        const hitDistance = hits[0].distance;
+        const minSafeDistance = Math.min(0.14, hitDistance * 0.5);
+        const safeDist = Math.max(minSafeDistance, hitDistance - Math.max(0.05, hitDistance * 0.08));
         idealCam.copy(state.pos).addScaledVector(rayDir, safeDist);
-        idealCam.y = Math.max(0.16, idealCam.y);
+        cameraObstructed = true;
       }
     }
 
     const camSpring = 1 - Math.exp(-dt * 14);
-    camPos.lerp(idealCam, camSpring);
+    if (cameraObstructed) camPos.copy(idealCam);
+    else camPos.lerp(idealCam, camSpring);
 
     const targetLook = state.isBiting
       ? wish.copy(state.pos).lerp(state.latchLookPos, 0.35)
@@ -634,7 +655,7 @@ export function createFlightController({
     const uy = p2Human.ai.yaw;
     const ux = p2Human.root.position.x;
     const uz = p2Human.root.position.z;
-    const camMaxY = (env.bounds?.ceilingY ?? 12.2) - 0.25;
+    const camMaxY = (env.bounds?.ceilingY ?? 17.0) - 0.25;
 
     p2Origin.set(ux, 1.55, uz);
     p2CamDesired.set(
@@ -648,16 +669,23 @@ export function createFlightController({
     if (d > 0.01) {
       rayDir.divideScalar(d);
       raycaster.set(p2Origin, rayDir);
-      raycaster.near = 0.05;
+      raycaster.near = 0.001;
       raycaster.far = d;
+      for (const collider of env.cameraColliders) collider.updateWorldMatrix(true, false);
       const hits = raycaster.intersectObjects(env.cameraColliders, false);
       if (hits.length > 0) {
-        const safe = Math.max(0.7, hits[0].distance - 0.25);
+        const hitDistance = hits[0].distance;
+        const minSafeDistance = Math.min(0.35, hitDistance * 0.5);
+        const safe = Math.max(minSafeDistance, hitDistance - 0.25);
         p2CamDesired.copy(p2Origin).addScaledVector(rayDir, safe);
+        humanCamera.position.copy(p2CamDesired);
+      } else {
+        humanCamera.position.lerp(p2CamDesired, 1 - Math.exp(-dt * 12));
       }
+    } else {
+      humanCamera.position.lerp(p2CamDesired, 1 - Math.exp(-dt * 12));
     }
 
-    humanCamera.position.lerp(p2CamDesired, 1 - Math.exp(-dt * 12));
     p2LookTarget.set(ux + Math.sin(uy) * 3.2, 1.32, uz + Math.cos(uy) * 3.2);
     humanCamera.lookAt(p2LookTarget);
   }

@@ -1,7 +1,149 @@
 import * as THREE from 'three';
-import { createLungiTexture, createShirtTexture } from './textures.js';
+import { createDhakaClothPBR, createHumanSkinPBR } from './textures.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
+const BLOOD_GROUPS = ['O+', 'A+', 'B+', 'AB+'];
+
+let crowdAssets = null;
+
+function createPleatedClothGeometry(topRadius, bottomRadius, height, radialSegments = 24, heightSegments = 6) {
+  const geometry = new THREE.CylinderGeometry(topRadius, bottomRadius, height, radialSegments, heightSegments);
+  const position = geometry.attributes.position;
+  const originalPositions = position.array.slice();
+
+  for (let i = 0; i < position.count; i++) {
+    const offset = i * 3;
+    const x = originalPositions[offset];
+    const z = originalPositions[offset + 2];
+    const angle = Math.atan2(z, x);
+    const pleat = Math.cos(angle * 12) * 0.009;
+    const radius = Math.hypot(x, z);
+    const scale = radius > 0 ? (radius + pleat) / radius : 1;
+    position.array[offset] = x * scale;
+    position.array[offset + 2] = z * scale;
+  }
+
+  position.needsUpdate = true;
+  geometry.computeVertexNormals();
+  return { geometry, basePositions: position.array.slice() };
+}
+
+function animatePleatedCloth(geometry, basePositions, elapsed, wind, phase, walkPhase, normalTickRef) {
+  const position = geometry.attributes.position;
+  const windStrength = Math.min(5, Math.max(0, wind));
+  const amplitude = 0.012 + windStrength * 0.004;
+
+  for (let i = 0; i < position.count; i++) {
+    const offset = i * 3;
+    const x = basePositions[offset];
+    const y = basePositions[offset + 1];
+    const z = basePositions[offset + 2];
+    const angle = Math.atan2(z, x);
+    const hemWeight = THREE.MathUtils.clamp((0.31 - y) / 0.55, 0, 1);
+    const ripple = (
+      Math.sin(elapsed * 2.7 + phase + angle * 3.5 + windStrength * 0.7) +
+      Math.sin(elapsed * 1.8 + phase * 0.6 + angle * 6.0)
+    ) * 0.5 * amplitude * hemWeight;
+    const stepRipple = Math.sin(walkPhase + angle * 2.0) * 0.007 * hemWeight;
+    const radius = Math.hypot(x, z) || 1;
+
+    position.array[offset] = x + ((x / radius) * (ripple + stepRipple));
+    position.array[offset + 1] = y;
+    position.array[offset + 2] = z + ((z / radius) * (ripple + stepRipple));
+  }
+
+  position.needsUpdate = true;
+  const tick = Math.floor(elapsed * 12);
+  if (tick !== normalTickRef.value) {
+    geometry.computeVertexNormals();
+    normalTickRef.value = tick;
+  }
+}
+
+function getCrowdAssets() {
+  if (crowdAssets) return crowdAssets;
+
+  const skinPBR = createHumanSkinPBR();
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0xb47c5b,
+    map: skinPBR.map,
+    bumpMap: skinPBR.bumpMap,
+    bumpScale: 0.008,
+    roughnessMap: skinPBR.roughnessMap,
+    roughness: 0.56,
+    envMapIntensity: 0.36
+  });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e1a17, roughness: 0.9 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x171310 });
+  const sandalMat = new THREE.MeshStandardMaterial({ color: 0x26211d, roughness: 0.88 });
+  const shC = document.createElement('canvas');
+  shC.width = 64;
+  shC.height = 64;
+  const shG = shC.getContext('2d');
+  const shGrad = shG.createRadialGradient(32, 32, 4, 32, 32, 30);
+  shGrad.addColorStop(0, 'rgba(0,0,0,0.62)');
+  shGrad.addColorStop(0.6, 'rgba(0,0,0,0.22)');
+  shGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  shG.fillStyle = shGrad;
+  shG.fillRect(0, 0, 64, 64);
+  const contactShadowTex = new THREE.CanvasTexture(shC);
+  contactShadowTex.colorSpace = THREE.SRGBColorSpace;
+  const contactShadowMat = new THREE.MeshBasicMaterial({ map: contactShadowTex, transparent: true, depthWrite: false });
+  const shirtColors = ['#35654e', '#42617b', '#a04d3c', '#9d7b35', '#7c466d', '#52736e'];
+  const fabricMaterial = (pattern, color) => {
+    const fabric = createDhakaClothPBR(pattern, color);
+    const material = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(color),
+      map: fabric.map,
+      bumpMap: fabric.bumpMap,
+      bumpScale: 0.018,
+      roughnessMap: fabric.roughnessMap,
+      roughness: 0.82,
+      envMapIntensity: 0.32
+    });
+    material.userData.sharedFabric = true;
+    return material;
+  };
+  const shirts = shirtColors.map((color) => fabricMaterial('plaid', color));
+  const genji = fabricMaterial('genji', '#f4f0e5');
+  const lungis = ['#293e59', '#315a49', '#762c3b', '#3c4755'].map((color) => fabricMaterial('lungi', color));
+  const pants = ['#344354', '#4e3d32', '#282e35'].map((color) => fabricMaterial('plain', color));
+
+  crowdAssets = {
+    geometries: {
+      head: new THREE.SphereGeometry(0.135, 16, 12),
+      hairCap: new THREE.SphereGeometry(0.14, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      curl: new THREE.SphereGeometry(0.045, 9, 7),
+      nose: new THREE.SphereGeometry(0.018, 8, 6),
+      mouth: new THREE.CapsuleGeometry(0.008, 0.026, 2, 6),
+      torso: new THREE.CapsuleGeometry(0.15, 0.28, 4, 12),
+      sleeve: new THREE.CapsuleGeometry(0.068, 0.12, 3, 10),
+      arm: new THREE.CapsuleGeometry(0.043, 0.15, 3, 6),
+      hand: new THREE.SphereGeometry(0.045, 7, 5),
+      leg: new THREE.CapsuleGeometry(0.052, 0.23, 3, 6),
+      foot: new THREE.CapsuleGeometry(0.045, 0.12, 3, 8),
+      eye: new THREE.SphereGeometry(0.012, 5, 4),
+      drape: new THREE.BoxGeometry(0.16, 0.58, 0.025),
+      cuff: new THREE.TorusGeometry(0.067, 0.012, 5, 12),
+      pantsLower: new THREE.CylinderGeometry(0.22, 0.26, 0.68, 14, 4),
+      teaCup: new THREE.CylinderGeometry(0.038, 0.028, 0.072, 10),
+      teaLiquid: new THREE.CircleGeometry(0.033, 10),
+      contactShadow: new THREE.PlaneGeometry(0.95, 0.95)
+    },
+    skinMat,
+    hairMat,
+    eyeMat,
+    sandalMat,
+    contactShadowMat,
+    teaCupMat: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, side: THREE.FrontSide }),
+    teaLiquidMat: new THREE.MeshStandardMaterial({ color: 0x6b2f10, roughness: 0.2, side: THREE.FrontSide }),
+    shirts,
+    genji,
+    lungis,
+    pants
+  };
+  return crowdAssets;
+}
 
 function angleDiff(from, to) {
   let d = (to - from) % (Math.PI * 2);
@@ -19,6 +161,7 @@ export const UNCLE_STATES = {
   SWAT_STRIKE: 'SWAT_STRIKE',
   RECOVERY: 'RECOVERY',
   STUNNED_SLAP: 'STUNNED_SLAP',
+  WRONG_BITE_SWAT: 'WRONG_BITE_SWAT',
   SLEEPING: 'SLEEPING'
 };
 
@@ -31,9 +174,11 @@ export function createHumanAgent(scene, spec = {}) {
   const role = spec.role || 'uncle';
   const isAunty = role === 'aunty';
   const name = spec.name || (isAunty ? 'Aunty' : 'Uncle');
+  const outfit = spec.outfit || (isAunty ? 'saree' : 'lungi');
+  const hasLungi = ['lungi', 'panjabi', 'tshirt', 'saree', 'genji'].includes(outfit);
 
   const root = new THREE.Group();
-  root.scale.setScalar(isAunty ? 0.90 : 0.96);
+  root.scale.setScalar((isAunty ? 0.90 : 0.96) * 1.3);
   scene.add(root);
 
   // Soft dark contact shadow decal underneath human feet
@@ -53,18 +198,56 @@ export function createHumanAgent(scene, spec = {}) {
   );
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.015;
+  contactShadow.castShadow = false;
+  contactShadow.receiveShadow = false;
+  contactShadow.userData.excludeFromAO = true;
   root.add(contactShadow);
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: isAunty ? 0xa67458 : 0x9b684b, roughness: 0.84, envMapIntensity: 0.25 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e1a17, roughness: 0.9, envMapIntensity: 0.22 });
-  const shirtMat = new THREE.MeshStandardMaterial({
-    map: createShirtTexture(spec.shirtHex || (isAunty ? '#8b2c4e' : '#415d4d')),
-    roughness: 0.92,
-    envMapIntensity: 0.22
+  const skinPBR = createHumanSkinPBR();
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: isAunty ? 0xb47c5b : 0xc08461,
+    map: skinPBR.map,
+    bumpMap: skinPBR.bumpMap,
+    bumpScale: 0.008,
+    roughnessMap: skinPBR.roughnessMap,
+    roughness: 0.56,
+    envMapIntensity: 0.36
   });
-  const lowerGarmentMat = isAunty
-    ? new THREE.MeshStandardMaterial({ color: 0x6f203d, roughness: 0.92, envMapIntensity: 0.22 })
-    : new THREE.MeshStandardMaterial({ map: createLungiTexture(), roughness: 0.94, envMapIntensity: 0.22 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e1a17, roughness: 0.9, envMapIntensity: 0.22 });
+  const shirtColor = outfit === 'genji' ? '#f4f0e5' : spec.shirtHex || (isAunty ? '#8b2c4e' : '#415d4d');
+  const shirtPattern = outfit === 'vest' ? 'vest' : outfit === 'genji' ? 'genji' : 'plaid';
+  const shirtPBR = createDhakaClothPBR(shirtPattern, shirtColor);
+  const shirtMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(shirtColor),
+    map: shirtPBR.map,
+    bumpMap: shirtPBR.bumpMap,
+    bumpScale: 0.018,
+    roughnessMap: shirtPBR.roughnessMap,
+    roughness: 0.82,
+    envMapIntensity: 0.32
+  });
+  shirtMat.userData.sharedFabric = true;
+  const lowerColor = isAunty ? (spec.sareeHex || '#6f203d') : (spec.trouserHex || '#344354');
+  const lowerPBR = createDhakaClothPBR(isAunty ? 'saree' : hasLungi ? 'lungi' : 'plain', lowerColor);
+  const lowerGarmentMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(lowerColor),
+    map: lowerPBR.map,
+    bumpMap: lowerPBR.bumpMap,
+    bumpScale: 0.018,
+    roughnessMap: lowerPBR.roughnessMap,
+    roughness: 0.82,
+    envMapIntensity: 0.32
+  });
+  lowerGarmentMat.userData.sharedFabric = true;
+  const vestPBR = role === 'fogger' ? createDhakaClothPBR('vest', '#b82932') : null;
+  const vestMat = vestPBR ? new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#b82932'),
+    map: vestPBR.map,
+    bumpMap: vestPBR.bumpMap,
+    bumpScale: 0.014,
+    roughness: 0.82
+  }) : null;
+  if (vestMat) vestMat.userData.sharedFabric = true;
   const trimMat = new THREE.MeshStandardMaterial({
     color: spec.sareeTrimHex ? new THREE.Color(spec.sareeTrimHex) : new THREE.Color(0xd6a354),
     roughness: 0.65,
@@ -79,8 +262,9 @@ export function createHumanAgent(scene, spec = {}) {
   hips.position.set(0, 0.94, 0);
   root.add(hips);
 
+  const lungiCloth = hasLungi ? createPleatedClothGeometry(0.24, isAunty ? 0.34 : 0.29, 0.66, 24, 8) : null;
   const lowerSkirt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.24, isAunty ? 0.31 : 0.29, 0.66, 18),
+    lungiCloth?.geometry || new THREE.CylinderGeometry(0.24, 0.29, 0.66, 18, 4),
     lowerGarmentMat
   );
   lowerSkirt.position.y = -0.26;
@@ -99,12 +283,19 @@ export function createHumanAgent(scene, spec = {}) {
   const torso = new THREE.Group();
   hips.add(torso);
 
-  const torsoMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.22, 0.56, 16), shirtMat);
+  const torsoMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.24, 5, 14), shirtMat);
   torsoMesh.position.y = 0.28;
-  torsoMesh.scale.set(isAunty ? 0.96 : 1.1, 1, 0.76);
+  torsoMesh.scale.set(isAunty ? 0.96 : 1.1, outfit === 'panjabi' ? 1.16 : 1, 0.76);
   torsoMesh.castShadow = true;
   torso.add(torsoMesh);
   cameraMeshes.push(torsoMesh);
+  if (vestMat) {
+    const vest = new THREE.Mesh(new THREE.CapsuleGeometry(0.195, 0.22, 5, 14), vestMat);
+    vest.position.y = 0.28;
+    vest.scale.set(1.04, 0.78, 0.82);
+    vest.castShadow = true;
+    torso.add(vest);
+  }
 
   if (isAunty) {
     const pallu = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.36), trimMat);
@@ -112,6 +303,24 @@ export function createHumanAgent(scene, spec = {}) {
     pallu.rotation.z = -0.32;
     pallu.scale.set(0.45, 1, 0.96);
     torso.add(pallu);
+  } else if (outfit === 'office' || outfit === 'panjabi') {
+    const collar = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.11, 4), shirtMat);
+    collar.position.set(0, 0.48, 0.12);
+    collar.rotation.x = Math.PI;
+    torso.add(collar);
+
+    if (outfit === 'office') {
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.12, 0.025), shirtMat);
+      pocket.position.set(0.11, 0.35, 0.14);
+      torso.add(pocket);
+      const tie = new THREE.Mesh(
+        new THREE.ConeGeometry(0.045, 0.27, 4),
+        new THREE.MeshStandardMaterial({ color: spec.tieHex || 0x793f35, roughness: 0.76 })
+      );
+      tie.position.set(0, 0.31, 0.15);
+      tie.rotation.x = Math.PI;
+      torso.add(tie);
+    }
   }
 
   const chest = new THREE.Group();
@@ -144,6 +353,20 @@ export function createHumanAgent(scene, spec = {}) {
   hair.rotation.x = -0.22;
   head.add(hair);
 
+  if (!isAunty) {
+    for (const [x, y, z, scale] of [
+      [-0.11, 0.075, 0.015, 0.78],
+      [-0.04, 0.12, -0.035, 0.7],
+      [0.07, 0.09, -0.005, 0.76],
+      [0.13, 0.045, -0.03, 0.62]
+    ]) {
+      const lock = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), hairMat);
+      lock.position.set(x, y, z);
+      lock.scale.setScalar(scale);
+      head.add(lock);
+    }
+  }
+
   if (isAunty) {
     const bun = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), hairMat);
     bun.position.set(0, 0.02, -0.17);
@@ -156,7 +379,7 @@ export function createHumanAgent(scene, spec = {}) {
     eye.position.set(s * 0.058, 0.02, 0.142);
     head.add(eye);
 
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.015, 0.02), hairMat);
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.04, 2, 6), hairMat);
     brow.position.set(s * 0.058, 0.055, 0.146);
     brow.rotation.z = s * -0.08;
     head.add(brow);
@@ -166,14 +389,45 @@ export function createHumanAgent(scene, spec = {}) {
     ear.position.set(s * 0.155, 0, 0);
     head.add(ear);
   }
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, 0.045), skinMat);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 8), skinMat);
+  nose.scale.set(0.72, 1.05, 0.76);
   nose.position.set(0, -0.005, 0.162);
   head.add(nose);
+  const mouth = new THREE.Mesh(new THREE.CapsuleGeometry(0.007, 0.033, 2, 6), hairMat);
+  mouth.rotation.z = Math.PI / 2;
+  mouth.position.set(0, -0.074, 0.147);
+  head.add(mouth);
 
   if (!isAunty) {
-    const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.024, 0.028), hairMat);
-    mustache.position.set(0, -0.048, 0.152);
-    head.add(mustache);
+    for (const side of [-1, 1]) {
+      const mustache = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 8), hairMat);
+      mustache.position.set(side * 0.026, -0.048, 0.152);
+      mustache.scale.set(0.7, 0.2, 0.34);
+      head.add(mustache);
+    }
+  }
+
+  if (outfit === 'office') {
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x302a25, roughness: 0.42, metalness: 0.18 });
+    for (const side of [-1, 1]) {
+      const lensFrame = new THREE.Mesh(new THREE.TorusGeometry(0.043, 0.006, 5, 14), frameMat);
+      lensFrame.position.set(side * 0.058, 0.018, 0.151);
+      head.add(lensFrame);
+    }
+    const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.045, 6), frameMat);
+    bridge.rotation.z = Math.PI / 2;
+    bridge.position.set(0, 0.018, 0.152);
+    head.add(bridge);
+  }
+
+  if (role === 'fogger') {
+    const mask = new THREE.Mesh(
+      new THREE.SphereGeometry(0.095, 12, 8),
+      new THREE.MeshStandardMaterial({ color: 0x9eb7b2, roughness: 0.92 })
+    );
+    mask.scale.set(1.18, 0.48, 0.48);
+    mask.position.set(0, -0.055, 0.142);
+    head.add(mask);
   }
 
   function makeArm(sideSign) {
@@ -186,7 +440,12 @@ export function createHumanAgent(scene, spec = {}) {
     sleeve.castShadow = true;
     shoulder.add(sleeve);
 
-    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.16, 10), skinMat);
+    const rolledCuff = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.012, 6, 14), trimMat);
+    rolledCuff.rotation.x = Math.PI / 2;
+    rolledCuff.position.y = -0.19;
+    shoulder.add(rolledCuff);
+
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.06, 4, 10), skinMat);
     upperArm.position.y = -0.22;
     upperArm.castShadow = true;
     shoulder.add(upperArm);
@@ -195,7 +454,7 @@ export function createHumanAgent(scene, spec = {}) {
     elbow.position.set(0, -0.30, 0);
     shoulder.add(elbow);
 
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.042, 0.27, 10), skinMat);
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.18, 4, 10), skinMat);
     forearm.position.y = -0.135;
     forearm.castShadow = true;
     elbow.add(forearm);
@@ -226,6 +485,11 @@ export function createHumanAgent(scene, spec = {}) {
   phoneProp.position.set(0, -0.02, 0.06);
   phoneProp.visible = false;
   leftArm.hand.add(phoneProp);
+
+  const blackoutPhoneLight = new THREE.PointLight(0xaee0ff, 0, 8.5, 1.45);
+  blackoutPhoneLight.castShadow = false;
+  blackoutPhoneLight.position.set(0, 0.06, 0.08);
+  phoneProp.add(blackoutPhoneLight);
 
   // Level 3 Flashlight (castShadow = false)
   let flashlight = null;
@@ -380,7 +644,7 @@ export function createHumanAgent(scene, spec = {}) {
     knee.position.set(0, -0.42, 0);
     hip.add(knee);
 
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.044, 0.40, 10), skinMat);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.30, 4, 10), skinMat);
     shin.position.y = -0.20;
     shin.castShadow = true;
     knee.add(shin);
@@ -389,6 +653,10 @@ export function createHumanAgent(scene, spec = {}) {
     foot.position.set(0, -0.43, 0.05);
     foot.castShadow = true;
     knee.add(foot);
+
+    const sandalStrap = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.024, 0.035), trimMat);
+    sandalStrap.position.set(0, -0.405, 0.105);
+    knee.add(sandalStrap);
 
     return { hip, knee, shin, foot };
   }
@@ -411,6 +679,8 @@ export function createHumanAgent(scene, spec = {}) {
   for (const z of skinZones) {
     const colliderSphere = new THREE.Mesh(hitzoneGeo, hitzoneMat);
     colliderSphere.position.copy(z.localOffset);
+    colliderSphere.visible = false;
+    colliderSphere.layers.set(1);
     z.bone.add(colliderSphere);
   }
 
@@ -430,6 +700,15 @@ export function createHumanAgent(scene, spec = {}) {
     maxLife: 0.2
   }));
   const dummy = new THREE.Object3D();
+  dummy.position.set(0, -50, 0);
+  dummy.scale.setScalar(0.001);
+  dummy.updateMatrix();
+  for (let i = 0; i < sparkCount; i++) {
+    sparks.setMatrixAt(i, dummy.matrix);
+  }
+  sparks.instanceMatrix.needsUpdate = true;
+  sparks.computeBoundingSphere();
+  sparks.userData.excludeFromAO = true;
 
   function spawnRacketSparks(originWorld, count = 14) {
     if (isAunty) return;
@@ -483,11 +762,49 @@ export function createHumanAgent(scene, spec = {}) {
         new THREE.Vector3(10.5, 0, -4.5),
         new THREE.Vector3(-5.0, 0, -5.5)
       ];
+  const indoorPatrolWaypoints = [
+    new THREE.Vector3(2.4, 0, -2.4),
+    new THREE.Vector3(-3.8, 0, 3.0),
+    new THREE.Vector3(3.8, 0, 3.6),
+    new THREE.Vector3(4.6, 0, -3.4),
+    new THREE.Vector3(-4.5, 0, -3.2)
+  ];
+  const lakePatrolWaypoints = [
+    new THREE.Vector3(4.5, 0, -1.2),
+    new THREE.Vector3(-6.5, 0, -1.0),
+    new THREE.Vector3(-17.5, 0, 0.2),
+    new THREE.Vector3(-2.5, 0, 0.8),
+    new THREE.Vector3(11.0, 0, -0.4)
+  ];
+  const tongPatrolWaypoints = [
+    new THREE.Vector3(4.2, 0, -0.4),
+    new THREE.Vector3(-5.0, 0, -0.6),
+    new THREE.Vector3(-6.0, 0, 4.6),
+    new THREE.Vector3(1.8, 0, 3.6),
+    new THREE.Vector3(5.6, 0, -4.8)
+  ];
+  const wardPatrolWaypoints = isAunty
+    ? [
+        new THREE.Vector3(-3.2, 0, 3.2),
+        new THREE.Vector3(2.8, 0, -1.8),
+        new THREE.Vector3(-3.6, 0, -5.2),
+        new THREE.Vector3(3.4, 0, 4.8),
+        new THREE.Vector3(-1.2, 0, 0.2)
+      ]
+    : [
+        new THREE.Vector3(2.8, 0, -2.6),
+        new THREE.Vector3(-3.5, 0, 3.6),
+        new THREE.Vector3(3.6, 0, 5.2),
+        new THREE.Vector3(0.2, 0, -5.8),
+        new THREE.Vector3(-3.8, 0, -2.5)
+      ];
 
   const ai = {
     role,
     name,
     isAunty,
+    isPedestrian: false,
+    bloodGroup: spec.bloodGroup || BLOOD_GROUPS[Math.floor(Math.random() * BLOOD_GROUPS.length)],
     state: spec.sleeping ? UNCLE_STATES.SLEEPING : UNCLE_STATES.PATROL,
     stateTimer: 0,
     wakeTimer: 0,
@@ -504,7 +821,8 @@ export function createHumanAgent(scene, spec = {}) {
     p2CleanTimer: 0,
     speedMultiplier: 1.0,
     speechText: '',
-    speechTimer: 0
+    speechTimer: 0,
+    stuckTimer: 0
   };
 
   root.position.set(spec.startX ?? 4, 0, spec.startZ ?? -3);
@@ -520,7 +838,11 @@ export function createHumanAgent(scene, spec = {}) {
   const dirVec = new THREE.Vector3();
   const facingVec = new THREE.Vector3();
   const toPlayerVec = new THREE.Vector3();
+  const lungiPhase = Math.random() * Math.PI * 2;
+  const lungiNormalTick = { value: -1 };
   let lastElapsed = 0;
+  let windStrength = 0;
+  let powerOutActive = false;
 
   function say(text, duration = 2.6) {
     ai.speechText = text;
@@ -539,6 +861,15 @@ export function createHumanAgent(scene, spec = {}) {
     ai.wakeTimer = Math.max(ai.wakeTimer, 14.0);
     ai.swatDidHit = true;
     say(spec.sleeping ? 'আহ! ঘুমের মধ্যেও মশা!' : 'আহ! নিজের গালেই থাপ্পড় মারলাম!', 3.0);
+  }
+
+  function reactToWrongBite(sourcePos) {
+    ai.state = UNCLE_STATES.WRONG_BITE_SWAT;
+    ai.stateTimer = 0.8;
+    ai.swatDidHit = true;
+    ai.yaw = Math.atan2(sourcePos.x - root.position.x, sourcePos.z - root.position.z);
+    root.rotation.y = ai.yaw;
+    say('আরে! মশা কামড়ালো!', 1.8);
   }
 
   function getNearestSkinZone(mosquitoPos) {
@@ -617,16 +948,41 @@ export function createHumanAgent(scene, spec = {}) {
     const dist = Math.hypot(dx, dz);
     if (dist < 0.18) {
       ai.isMoving = false;
+      ai.stuckTimer = 0;
+      root.position.y = env.getGroundHeight?.(root.position.x, root.position.z) ?? 0;
       return dist;
     }
     const desiredYaw = Math.atan2(dx, dz);
     ai.yaw += angleDiff(ai.yaw, desiredYaw) * Math.min(1, dt * 6.5);
     root.rotation.y = ai.yaw;
 
+    const prevX = root.position.x;
+    const prevZ = root.position.z;
     const step = Math.min(dist, speed * ai.speedMultiplier * dt);
-    root.position.x += (dx / dist) * step;
-    root.position.z += (dz / dist) * step;
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    root.position.x += dirX * step;
+    root.position.z += dirZ * step;
     env.resolveBoundsAndObstacles(root.position, 0.55);
+    env.clampHumanWalkable?.(root.position);
+
+    const moved = Math.hypot(root.position.x - prevX, root.position.z - prevZ);
+    if (step > 0.002 && moved < step * 0.25) {
+      ai.stuckTimer += dt;
+      // Nudge tangentially around obstacles so AI walks smoothly past walls/props
+      root.position.x += -dirZ * step * 0.85;
+      root.position.z += dirX * step * 0.85;
+      env.resolveBoundsAndObstacles(root.position, 0.55);
+      env.clampHumanWalkable?.(root.position);
+      if (ai.stuckTimer > 0.7 && ai.state === UNCLE_STATES.PATROL) {
+        ai.stuckTimer = 0;
+        ai.waypointIdx = (ai.waypointIdx + 1) % patrolWaypoints.length;
+      }
+    } else {
+      ai.stuckTimer = 0;
+    }
+
+    root.position.y = env.getGroundHeight?.(root.position.x, root.position.z) ?? 0;
     ai.isMoving = true;
     return dist;
   }
@@ -647,6 +1003,18 @@ export function createHumanAgent(scene, spec = {}) {
       ai.walkPhase = lerp(ai.walkPhase, Math.round(ai.walkPhase / Math.PI) * Math.PI, Math.min(1, dt * 6));
     }
 
+    if (lungiCloth) {
+      animatePleatedCloth(
+        lungiCloth.geometry,
+        lungiCloth.basePositions,
+        elapsed,
+        windStrength,
+        lungiPhase,
+        ai.walkPhase,
+        lungiNormalTick
+      );
+    }
+
     const swing = ai.isMoving && !isSleeping ? Math.sin(ai.walkPhase) * 0.5 : 0;
     leftLeg.hip.rotation.x = isSleeping ? 0.04 : swing;
     rightLeg.hip.rotation.x = isSleeping ? -0.04 : -swing;
@@ -663,14 +1031,28 @@ export function createHumanAgent(scene, spec = {}) {
     let headYaw = 0;
     let headRoll = 0;
 
-    const showPhone = ai.state === UNCLE_STATES.DISTRACTED_IDLE && ai.distractMode === 'phone' && !spec.hasFlashlight;
+    const phoneForBlackout =
+      powerOutActive &&
+      !isSleeping &&
+      ai.state !== UNCLE_STATES.STUNNED_SLAP &&
+      ai.state !== UNCLE_STATES.WRONG_BITE_SWAT &&
+      !spec.hasFlashlight;
+    const showPhone =
+      phoneForBlackout || (ai.state === UNCLE_STATES.DISTRACTED_IDLE && ai.distractMode === 'phone' && !spec.hasFlashlight);
     phoneProp.visible = showPhone;
+    blackoutPhoneLight.intensity = phoneForBlackout ? 6.5 : showPhone ? 1.6 : 0;
 
     if (isSleeping) {
       lShoulderX = -0.15;
       lShoulderZ = 0.22;
       lElbowX = -0.35;
       headYaw = 0.22 + Math.sin(elapsed * 1.1) * 0.08;
+    } else if (ai.state === UNCLE_STATES.WRONG_BITE_SWAT) {
+      const wave = Math.sin(elapsed * 17 + lungiPhase);
+      lShoulderX = -1.55 + wave * 0.38;
+      lShoulderZ = -0.22 + wave * 0.18;
+      lElbowX = -1.08 + Math.cos(elapsed * 17 + lungiPhase) * 0.25;
+      headYaw = wave * 0.12;
     } else if (ai.state === UNCLE_STATES.STUNNED_SLAP) {
       // Hilarious self-slap pose: left hand smacks own cheek and shakes head in shock!
       const t = 3.0 - ai.stateTimer;
@@ -690,6 +1072,11 @@ export function createHumanAgent(scene, spec = {}) {
     } else if (spec.hasFlashlight) {
       lShoulderX = -1.28;
       lElbowX = -0.22;
+    } else if (phoneForBlackout) {
+      lShoulderX = -1.06;
+      lShoulderZ = 0.08;
+      lElbowX = -0.38;
+      headYaw = Math.sin(elapsed * 1.3) * 0.38;
     } else if (ai.state === UNCLE_STATES.DISTRACTED_IDLE) {
       if (ai.distractMode === 'phone') {
         lShoulderX = -0.82;
@@ -744,6 +1131,11 @@ export function createHumanAgent(scene, spec = {}) {
       rShoulderZ = 0.22;
       rElbowX = -0.25;
       uvTarget = 1.8;
+    } else if (ai.state === UNCLE_STATES.WRONG_BITE_SWAT) {
+      rShoulderX = -1.25 + Math.sin(elapsed * 17 + lungiPhase) * 0.3;
+      rShoulderZ = 0.25;
+      rElbowX = -1.0;
+      uvTarget = 0.75;
     }
 
     if (ai.state === UNCLE_STATES.SWAT_STRIKE) {
@@ -764,7 +1156,7 @@ export function createHumanAgent(scene, spec = {}) {
     if (ai.swatDidHit || playerInvuln > 0) return;
     racketStrikeOrigin.getWorldPosition(racketWorld);
     const racketDist = racketWorld.distanceTo(mosquitoPos);
-    const bodyDist = mosquitoPos.distanceTo(tmpVec.set(root.position.x, 1.2, root.position.z));
+    const bodyDist = mosquitoPos.distanceTo(tmpVec.set(root.position.x, 1.2 * root.scale.y, root.position.z));
 
     const rHit = spec.racketHitRadius ?? 0.95;
     const bHit = spec.bodyHitRadius ?? 1.3;
@@ -779,13 +1171,16 @@ export function createHumanAgent(scene, spec = {}) {
   }
 
   function updateAI(dt, elapsed, mosquitoPos, mosquitoSpeed, playerInvuln, isBiting, env, callbacks, alertRadiusMult = 1.0) {
+    windStrength = env.getWindStrength?.() ?? 0;
+    powerOutActive = Boolean(env.isPowerOut);
+    const powerSpeedMult = powerOutActive ? 0.85 : 1.0;
     ai.isMoving = false;
     ai.nextCheckCooldown -= dt;
     ai.nextDistractCooldown -= dt;
     if (ai.wakeTimer > 0) ai.wakeTimer = Math.max(0, ai.wakeTimer - dt);
     if (ai.speechTimer > 0) ai.speechTimer = Math.max(0, ai.speechTimer - dt);
 
-    const humanCenter = tmpVec.set(root.position.x, ai.state === UNCLE_STATES.SLEEPING ? 0.85 : 1.2, root.position.z);
+    const humanCenter = tmpVec.set(root.position.x, (ai.state === UNCLE_STATES.SLEEPING ? 0.85 : 1.2) * root.scale.y, root.position.z);
     const distToMosquito = humanCenter.distanceTo(mosquitoPos);
 
     facingVec.set(Math.sin(ai.yaw), 0, Math.cos(ai.yaw));
@@ -793,8 +1188,9 @@ export function createHumanAgent(scene, spec = {}) {
     const horizDist = toPlayerVec.length();
     const inFrontDot = horizDist > 0.01 ? facingVec.dot(toPlayerVec.divideScalar(horizDist)) : 1;
 
+    const insideNetCover = Boolean(env.isInsideMosquitoNet?.(mosquitoPos));
     const isDistracted = ai.state === UNCLE_STATES.DISTRACTED_IDLE;
-    const baseAlertR = (spec.alertRadius ?? 4.5) * alertRadiusMult;
+    const baseAlertR = (spec.alertRadius ?? 4.5) * alertRadiusMult * (insideNetCover ? 0.32 : 1.0);
     const effectiveAlertR = isDistracted ? baseAlertR * 0.55 : baseAlertR;
     const effectiveConeCos = isDistracted ? 0.65 : (spec.awarenessConeCos ?? 0.15);
 
@@ -827,7 +1223,7 @@ export function createHumanAgent(scene, spec = {}) {
         ai.state === UNCLE_STATES.INVESTIGATE_SOUND ||
         ai.state === UNCLE_STATES.CHECK_WATER_POT);
 
-    if (canStartSwat && distToMosquito < swatRange && mosquitoPos.y < 3.4) {
+    if (canStartSwat && distToMosquito < swatRange && mosquitoPos.y < 3.4 && (!insideNetCover || distToMosquito < 1.35)) {
       ai.state = UNCLE_STATES.WINDUP_SWAT;
       ai.stateTimer = spec.windupDuration ?? 1.2;
       ai.swatDidHit = false;
@@ -874,11 +1270,17 @@ export function createHumanAgent(scene, spec = {}) {
         break;
       }
 
+      case UNCLE_STATES.WRONG_BITE_SWAT: {
+        ai.stateTimer -= dt;
+        if (ai.stateTimer <= 0) ai.state = UNCLE_STATES.PATROL;
+        break;
+      }
+
       case UNCLE_STATES.PATROL: {
         if (spec.sleeping && ai.wakeTimer <= 0) {
           const bedX = spec.startX ?? -2.5;
           const bedZ = spec.startZ ?? -1.8;
-          const dBed = moveTowards(bedX, bedZ, (spec.walkSpeed ?? 1.6) * 0.9, dt, env);
+          const dBed = moveTowards(bedX, bedZ, (spec.walkSpeed ?? 1.6) * 0.9 * powerSpeedMult, dt, env);
           if (dBed < 0.35) {
             ai.state = UNCLE_STATES.SLEEPING;
             ai.isMoving = false;
@@ -888,13 +1290,27 @@ export function createHumanAgent(scene, spec = {}) {
           }
           break;
         }
-        const wp = patrolWaypoints[ai.waypointIdx];
-        const b = env.bounds || { minX: -18, maxX: 18, minZ: -15, maxZ: 15 };
-        const tx = Math.max(b.minX + 1.5, Math.min(b.maxX - 1.5, wp.x));
-        const tz = Math.max(b.minZ + 1.5, Math.min(b.maxZ - 1.5, wp.z));
-        const d = moveTowards(tx, tz, spec.walkSpeed ?? 1.5, dt, env);
+        const b = env.bounds || { minX: -30.5, maxX: 30.5, minZ: -24.65, maxZ: 24.65 };
+        const isLakeTheme = env.theme === 'dhanmondi_lake';
+        const isTongTheme = env.theme === 'tong_adda';
+        const isWardTheme = env.theme === 'hospital_ward';
+        const activeWaypoints = isWardTheme
+          ? wardPatrolWaypoints
+          : isTongTheme
+            ? tongPatrolWaypoints
+            : b.isIndoor
+              ? indoorPatrolWaypoints
+              : isLakeTheme
+                ? lakePatrolWaypoints
+                : patrolWaypoints;
+        const wp = activeWaypoints[ai.waypointIdx % activeWaypoints.length];
+        const patrolScaleX = b.isIndoor || isLakeTheme || isWardTheme || isTongTheme ? 1 : (b.maxX - b.minX) / 42;
+        const patrolScaleZ = b.isIndoor || isLakeTheme || isWardTheme || isTongTheme ? 1 : (b.maxZ - b.minZ) / 34;
+        const tx = Math.max(b.minX + 1.5, Math.min(b.maxX - 1.5, wp.x * patrolScaleX));
+        const tz = Math.max(b.minZ + 1.5, Math.min(b.maxZ - 1.5, wp.z * patrolScaleZ));
+        const d = moveTowards(tx, tz, (spec.walkSpeed ?? 1.5) * powerSpeedMult, dt, env);
         if (d < 0.65) {
-          ai.waypointIdx = (ai.waypointIdx + 1) % patrolWaypoints.length;
+          ai.waypointIdx = (ai.waypointIdx + 1) % activeWaypoints.length;
         }
         break;
       }
@@ -907,7 +1323,7 @@ export function createHumanAgent(scene, spec = {}) {
 
       case UNCLE_STATES.INVESTIGATE_SOUND: {
         ai.stateTimer -= dt;
-        const d = moveTowards(ai.investigatePos.x, ai.investigatePos.z, spec.investigateSpeed ?? 2.2, dt, env);
+        const d = moveTowards(ai.investigatePos.x, ai.investigatePos.z, (spec.investigateSpeed ?? 2.2) * powerSpeedMult, dt, env);
         if (d < 0.9 || ai.stateTimer <= 0) ai.state = UNCLE_STATES.PATROL;
         break;
       }
@@ -918,7 +1334,7 @@ export function createHumanAgent(scene, spec = {}) {
           ai.state = UNCLE_STATES.PATROL;
           break;
         }
-        const d = moveTowards(ai.targetSpot.x, ai.targetSpot.z, (spec.walkSpeed ?? 1.5) * 1.25, dt, env);
+        const d = moveTowards(ai.targetSpot.x, ai.targetSpot.z, (spec.walkSpeed ?? 1.5) * 1.25 * powerSpeedMult, dt, env);
         if (d < 1.35) {
           ai.isMoving = false;
           bendAmount = 1;
@@ -960,6 +1376,9 @@ export function createHumanAgent(scene, spec = {}) {
           callbacks.onHitMosquito?.(knockVec, isAunty ? 18 : 25, ai.name, !isAunty);
         });
         if (ai.stateTimer <= 0) {
+          if (!ai.swatDidHit) {
+            callbacks.onSwatMiss?.(racketWorld.clone(), ai.name);
+          }
           ai.state = UNCLE_STATES.RECOVERY;
           ai.stateTimer = 0.85;
         }
@@ -978,11 +1397,20 @@ export function createHumanAgent(scene, spec = {}) {
   }
 
   function updatePlayer2(dt, elapsed, keys, mosquitoPos, playerInvuln, env, callbacks) {
+    windStrength = env.getWindStrength?.() ?? 0;
     ai.isMoving = false;
     let bendAmount = 0;
     if (ai.speechTimer > 0) ai.speechTimer = Math.max(0, ai.speechTimer - dt);
 
     if (ai.state === UNCLE_STATES.STUNNED_SLAP) {
+      ai.stateTimer -= dt;
+      if (ai.stateTimer <= 0) ai.state = UNCLE_STATES.PATROL;
+      animateRig(dt, elapsed, 0);
+      updateSparks(dt);
+      return;
+    }
+
+    if (ai.state === UNCLE_STATES.WRONG_BITE_SWAT) {
       ai.stateTimer -= dt;
       if (ai.stateTimer <= 0) ai.state = UNCLE_STATES.PATROL;
       animateRig(dt, elapsed, 0);
@@ -1000,8 +1428,10 @@ export function createHumanAgent(scene, spec = {}) {
       root.position.x += Math.sin(ai.yaw) * moveInput * speed * dt;
       root.position.z += Math.cos(ai.yaw) * moveInput * speed * dt;
       env.resolveBoundsAndObstacles(root.position, 0.55);
+      env.clampHumanWalkable?.(root.position);
       ai.isMoving = true;
     }
+    root.position.y = env.getGroundHeight?.(root.position.x, root.position.z) ?? 0;
 
     const wantsSwat = keys['Enter'] || keys['ShiftRight'];
     if (wantsSwat && (ai.state === UNCLE_STATES.PATROL || ai.state === UNCLE_STATES.CHECK_WATER_POT)) {
@@ -1046,6 +1476,9 @@ export function createHumanAgent(scene, spec = {}) {
         callbacks.onHitMosquito?.(knockVec, 34, 'Player 2', true);
       });
       if (ai.stateTimer <= 0) {
+        if (!ai.swatDidHit) {
+          callbacks.onSwatMiss?.(racketWorld.clone(), 'Player 2');
+        }
         ai.state = UNCLE_STATES.RECOVERY;
         ai.stateTimer = 0.55;
       }
@@ -1066,28 +1499,421 @@ export function createHumanAgent(scene, spec = {}) {
       if (obj.material) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
-          if (m.map && m.map.isCanvasTexture) m.map.dispose();
+          if (!m.userData.sharedFabric) {
+            for (const key of ['map', 'bumpMap', 'roughnessMap', 'emissiveMap']) {
+              if (m[key] && m[key].isCanvasTexture) m[key].dispose();
+            }
+          }
           m.dispose();
         }
       }
     });
     sparks.geometry.dispose();
     sparks.material.dispose();
+    blackoutPhoneLight.dispose();
     if (flashlight) flashlight.dispose();
   }
 
   return {
     root,
     ai,
+    bloodGroup: ai.bloodGroup,
     cameraMeshes,
     say,
     getHeadWorldPos,
     triggerEarTroll,
+    reactToWrongBite,
     getNearestSkinZone,
     getHandFanPush,
     alertSound,
     updateAI,
     updatePlayer2,
     dispose
+  };
+}
+
+export function createCrowdPedestrian(scene, spec = {}) {
+  const assets = getCrowdAssets();
+  const { geometries } = assets;
+  const root = new THREE.Group();
+  root.scale.setScalar(1.3);
+  root.position.set(spec.startX ?? 0, 0, spec.startZ ?? 0);
+  if (spec.benchYaw !== undefined) root.rotation.y = spec.benchYaw;
+  scene.add(root);
+
+  const seated = Boolean(spec.seated);
+  const isVendor = Boolean(spec.isVendor);
+  const addaCluster = spec.addaCluster ?? null;
+  const isStaticAdda = seated || isVendor || addaCluster !== null;
+  const baseYaw = spec.benchYaw ?? 0;
+  const seatDrop = seated ? -0.34 : 0;
+
+  // Soft grounded radial contact shadow disc (depthWrite: false, excludeFromAO: true)
+  const pedContactShadow = new THREE.Mesh(geometries.contactShadow, assets.contactShadowMat);
+  pedContactShadow.rotation.x = -Math.PI / 2;
+  pedContactShadow.position.set(0, 0.015, seated ? 0.14 : 0);
+  pedContactShadow.scale.set(seated ? 1.05 : 0.92, seated ? 1.15 : 0.92, 1);
+  pedContactShadow.castShadow = false;
+  pedContactShadow.receiveShadow = false;
+  pedContactShadow.userData.excludeFromAO = true;
+  root.add(pedContactShadow);
+
+  const outfit = spec.outfit || 'lungi';
+  const isFemale = outfit === 'saree' || outfit === 'salwar';
+  const shirtMat = outfit === 'genji' ? assets.genji : assets.shirts[(spec.shirtIndex ?? 0) % assets.shirts.length];
+  const lowerMat = outfit === 'office' || outfit === 'salwar'
+    ? assets.pants[(spec.pantsIndex ?? 0) % assets.pants.length]
+    : assets.lungis[(spec.lungiIndex ?? 0) % assets.lungis.length];
+  const clothes = outfit === 'office' || outfit === 'salwar' || seated
+    ? null
+    : createPleatedClothGeometry(0.23, isFemale ? 0.34 : 0.29, 0.68, 20, 6);
+  const lower = new THREE.Mesh(clothes?.geometry || geometries.pantsLower, lowerMat);
+  lower.position.set(0, seated ? 0.44 : 0.62, seated ? 0.02 : 0);
+  if (seated) lower.scale.set(1.06, 0.52, 1.15);
+  lower.castShadow = true;
+  lower.receiveShadow = true;
+  root.add(lower);
+
+  const torso = new THREE.Mesh(geometries.torso, shirtMat);
+  torso.position.set(0, 1.31 + seatDrop, 0);
+  torso.scale.set(isFemale ? 0.93 : 1, outfit === 'panjabi' || outfit === 'salwar' ? 1.22 : 1, 0.82);
+  torso.castShadow = true;
+  torso.receiveShadow = true;
+  root.add(torso);
+
+  const head = new THREE.Group();
+  head.position.set(0, 1.84 + seatDrop, 0);
+  root.add(head);
+  const cranium = new THREE.Mesh(geometries.head, assets.skinMat);
+  cranium.castShadow = true;
+  head.add(cranium);
+  const hair = new THREE.Mesh(geometries.hairCap, assets.hairMat);
+  hair.scale.set(1.02, 0.48, 1.02);
+  hair.position.set(0, 0.08, -0.015);
+  head.add(hair);
+  if (!isFemale) {
+    for (const [x, y, z] of [[-0.085, 0.105, 0.015], [0, 0.13, -0.015], [0.085, 0.1, 0.025]]) {
+      const curl = new THREE.Mesh(geometries.curl, assets.hairMat);
+      curl.position.set(x, y, z);
+      curl.scale.set(0.9, 0.78, 0.82);
+      head.add(curl);
+    }
+  }
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(geometries.eye, assets.eyeMat);
+    eye.position.set(side * 0.045, 0.015, 0.122);
+    head.add(eye);
+  }
+  const nose = new THREE.Mesh(geometries.nose, assets.skinMat);
+  nose.position.set(0, -0.018, 0.132);
+  head.add(nose);
+  const mouth = new THREE.Mesh(geometries.mouth, assets.hairMat);
+  mouth.rotation.z = Math.PI / 2;
+  mouth.position.set(0, -0.062, 0.127);
+  head.add(mouth);
+  if (isFemale) {
+    const bun = new THREE.Mesh(geometries.head, assets.hairMat);
+    bun.scale.set(0.48, 0.5, 0.48);
+    bun.position.set(0, 0.02, -0.14);
+    head.add(bun);
+  }
+
+  const arms = [];
+  for (const side of [-1, 1]) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.24, 1.5 + seatDrop, 0);
+    root.add(shoulder);
+
+    const sleeve = new THREE.Mesh(geometries.sleeve, shirtMat);
+    sleeve.position.y = -0.1;
+    shoulder.add(sleeve);
+
+    const cuff = new THREE.Mesh(geometries.cuff, shirtMat);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.y = -0.19;
+    shoulder.add(cuff);
+
+    const arm = new THREE.Mesh(geometries.arm, assets.skinMat);
+    arm.position.y = -0.3;
+    shoulder.add(arm);
+
+    const hand = new THREE.Mesh(geometries.hand, assets.skinMat);
+    hand.position.y = -0.48;
+    shoulder.add(hand);
+    arms.push(shoulder);
+  }
+
+  if (addaCluster !== null && !isVendor && (spec.shirtIndex ?? 0) % 2 === 0) {
+    const cupMesh = new THREE.Mesh(geometries.teaCup, assets.teaCupMat);
+    cupMesh.position.set(0, -0.51, 0.065);
+    arms[1].add(cupMesh);
+    const teaTop = new THREE.Mesh(geometries.teaLiquid, assets.teaLiquidMat);
+    teaTop.rotation.x = -Math.PI / 2;
+    teaTop.position.set(0, -0.476, 0.065);
+    arms[1].add(teaTop);
+  }
+
+  const legs = [];
+  for (const side of [-1, 1]) {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.1, seated ? 0.35 : 0.43, seated ? 0.03 : 0);
+    root.add(hip);
+    if (seated) {
+      const thigh = new THREE.Mesh(geometries.leg, lowerMat);
+      thigh.rotation.x = Math.PI / 2;
+      thigh.position.set(0, -0.01, 0.16);
+      hip.add(thigh);
+    }
+    const leg = new THREE.Mesh(geometries.leg, lowerMat);
+    leg.position.set(0, -0.17, seated ? 0.29 : 0);
+    hip.add(leg);
+    const foot = new THREE.Mesh(geometries.foot, assets.sandalMat);
+    foot.rotation.x = Math.PI / 2;
+    foot.position.set(0, seated ? -0.32 : -0.34, seated ? 0.34 : 0.04);
+    hip.add(foot);
+    legs.push(hip);
+  }
+
+  if (outfit === 'saree' || outfit === 'salwar') {
+    const drape = new THREE.Mesh(geometries.drape, shirtMat);
+    drape.position.set(isFemale ? 0.13 : 0.08, 1.37 + seatDrop, 0.07);
+    drape.rotation.z = -0.18;
+    root.add(drape);
+  }
+
+  const zones = [
+    { bone: head, localOffset: new THREE.Vector3(0, 0, 0.04), latchOffset: new THREE.Vector3(0, 0, 0.17), label: 'face' },
+    ...arms.map((bone, index) => ({
+      bone,
+      localOffset: new THREE.Vector3(0, -0.3, 0.03),
+      latchOffset: new THREE.Vector3(index === 0 ? -0.1 : 0.1, -0.3, 0.13),
+      label: index === 0 ? 'left arm' : 'right arm'
+    }))
+  ];
+
+  const ai = {
+    role: isVendor ? 'vendor' : 'pedestrian',
+    name: spec.name || (isVendor ? 'Cha Mama' : 'Dhaka pedestrian'),
+    isAunty: isFemale,
+    isPedestrian: true,
+    isVendor,
+    seated,
+    addaCluster,
+    clusterAlertTimer: 0,
+    bloodGroup: spec.bloodGroup || BLOOD_GROUPS[Math.floor(Math.random() * BLOOD_GROUPS.length)],
+    state: isStaticAdda ? 'CHATTING' : 'STROLLING',
+    stateTimer: 0,
+    isMoving: false,
+    walkPhase: 0,
+    speedMultiplier: 1,
+    speechText: '',
+    speechTimer: 0,
+    stuckTimer: 0
+  };
+  const route = spec.route?.length ? spec.route : [{ x: root.position.x + 2, z: root.position.z }];
+  const behavior = spec.behavior || 'stroll';
+  const phase = Math.random() * Math.PI * 2;
+  const normalTick = { value: -1 };
+  let waypointIndex = 0;
+  let pauseTimer = behavior === 'chat' ? 1.2 + Math.random() * 2 : 0;
+  let swatTimer = 0;
+  let windStrength = 0;
+
+  function say(text, duration = 2.4) {
+    ai.speechText = text;
+    ai.speechTimer = duration;
+  }
+
+  function getHeadWorldPos(outVec) {
+    root.updateMatrixWorld(true);
+    return head.localToWorld(outVec.set(0, 0, 0));
+  }
+
+  function getNearestSkinZone(mosquitoPos) {
+    root.updateMatrixWorld(true);
+    let bestZone = null;
+    let bestDistance = Infinity;
+    const worldPos = new THREE.Vector3();
+    const bestWorldPos = new THREE.Vector3();
+    for (const zone of zones) {
+      worldPos.copy(zone.localOffset);
+      zone.bone.localToWorld(worldPos);
+      const distance = worldPos.distanceTo(mosquitoPos);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestZone = zone;
+        bestWorldPos.copy(worldPos);
+      }
+    }
+    return { zone: bestZone, worldPos: bestWorldPos, distance: bestDistance };
+  }
+
+  function triggerClusterAlert(sourcePos, duration = 6.0, isPrimaryVictim = false) {
+    ai.clusterAlertTimer = Math.max(ai.clusterAlertTimer, duration);
+    if (isPrimaryVictim) {
+      swatTimer = Math.max(swatTimer, 1.35);
+      ai.state = 'SWATTING';
+      say('উফ! পায়ে মশা কামড়াইলো!', 2.5);
+    } else if (!isVendor) {
+      swatTimer = Math.max(swatTimer, 0.95);
+      ai.state = 'SWATTING';
+      say(Math.random() < 0.5 ? 'মশা তো খাইয়া ফেললো!' : 'আরে ওই যে মশা!', 2.2);
+    } else {
+      say('আরে! দোকানে মশা ঢুকলো নাকি!', 2.2);
+    }
+    if (sourcePos && !seated && !isVendor) {
+      root.rotation.y = Math.atan2(sourcePos.x - root.position.x, sourcePos.z - root.position.z);
+    }
+  }
+
+  function reactToWrongBite(sourcePos) {
+    swatTimer = 0.85;
+    ai.state = 'SWATTING';
+    if (!seated && !isVendor) {
+      root.rotation.y = Math.atan2(sourcePos.x - root.position.x, sourcePos.z - root.position.z);
+    }
+    say(addaCluster !== null ? 'উফ! পায়ে মশা কামড়াইলো!' : 'আরে! মশা কামড়ালো!', 1.8);
+  }
+
+  function updateCrowd(dt, elapsed, env) {
+    windStrength = env.getWindStrength?.() ?? 0;
+    ai.speechTimer = Math.max(0, ai.speechTimer - dt);
+    ai.clusterAlertTimer = Math.max(0, ai.clusterAlertTimer - dt);
+    swatTimer = Math.max(0, swatTimer - dt);
+    ai.isMoving = false;
+
+    if (isStaticAdda) {
+      const alerted = swatTimer > 0 || ai.clusterAlertTimer > 0;
+      ai.state = alerted ? 'SWATTING' : isVendor ? 'BREWING' : 'CHATTING';
+      if (!alerted) {
+        const idleTurn = isVendor ? Math.sin(elapsed * 0.7 + phase) * 0.22 : Math.sin(elapsed * 0.55 + phase) * 0.14;
+        root.rotation.y = lerp(root.rotation.y, baseYaw + idleTurn, Math.min(1, dt * 3.5));
+        if (ai.speechTimer <= 0 && Math.random() < dt * 0.085) {
+          const lines = spec.chatLines?.length ? spec.chatLines : ['মামা, আরেক কাপ কড়া রং চা!'];
+          say(lines[Math.floor(Math.random() * lines.length)], 2.4);
+        }
+      } else if (seated || isVendor) {
+        root.rotation.y = lerp(root.rotation.y, baseYaw, Math.min(1, dt * 5));
+      }
+      root.position.y = env.getGroundHeight?.(root.position.x, root.position.z) ?? 0;
+
+      legs[0].rotation.x = 0;
+      legs[1].rotation.x = 0;
+      if (alerted) {
+        const frantic = Math.sin(elapsed * 16.5 + phase);
+        arms[0].rotation.x = -1.32 + frantic * 0.42;
+        arms[0].rotation.z = -0.22;
+        arms[1].rotation.x = -1.1 + Math.cos(elapsed * 15.5 + phase) * 0.36;
+        torso.rotation.z = Math.sin(elapsed * 10 + phase) * 0.04;
+        head.rotation.y = Math.sin(elapsed * 9 + phase) * 0.35;
+        head.rotation.x = -0.06;
+      } else if (isVendor) {
+        arms[0].rotation.x = -0.78 + Math.sin(elapsed * 4.4) * 0.24;
+        arms[0].rotation.z = 0.08;
+        arms[1].rotation.x = -0.68 + Math.cos(elapsed * 3.6) * 0.22;
+        torso.rotation.z = Math.sin(elapsed * 1.8) * 0.03;
+        head.rotation.y = Math.sin(elapsed * 1.1) * 0.22;
+        head.rotation.x = 0.08;
+      } else {
+        // Seated or standing adda friends: animated chatting gesture + periodic tea-sipping
+        const sipWave = Math.max(0, Math.sin(elapsed * 0.58 + phase));
+        arms[0].rotation.x = -0.34 + Math.sin(elapsed * 2.4 + phase) * 0.24;
+        arms[0].rotation.z = 0.08 + Math.sin(elapsed * 1.7 + phase) * 0.08;
+        arms[1].rotation.x = -0.38 - sipWave * 0.88;
+        torso.rotation.z = Math.sin(elapsed * 1.6 + phase) * 0.038;
+        head.rotation.y = Math.sin(elapsed * 1.15 + phase) * 0.26;
+        head.rotation.x = Math.sin(elapsed * 2.9 + phase) * 0.09 - sipWave * 0.08;
+      }
+      if (clothes) {
+        animatePleatedCloth(clothes.geometry, clothes.basePositions, elapsed, windStrength, phase, ai.walkPhase, normalTick);
+      }
+      return;
+    }
+
+    if (swatTimer <= 0) {
+      if (pauseTimer > 0) {
+        pauseTimer -= dt;
+        if (behavior === 'chat' && ai.speechTimer <= 0 && Math.random() < dt * 0.18) {
+          say(Math.random() < 0.5 ? 'চলো, এক কাপ চা খাই!' : 'ফুচকার ঝালটা বেশ ভালো!');
+        }
+      } else {
+        const target = route[waypointIndex];
+        const dx = target.x - root.position.x;
+        const dz = target.z - root.position.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance < 0.24) {
+          waypointIndex = (waypointIndex + 1) % route.length;
+          pauseTimer = behavior === 'browse' ? 1.8 + Math.random() * 2.0 : behavior === 'chat' ? 2.4 : 0.35;
+          if (behavior === 'browse') say(spec.browseLine || 'দোকানে কী কী আছে দেখি!');
+        } else {
+          const baseCrowdSpeed = spec.walkSpeed || (behavior === 'chat' ? 0.38 : 0.78);
+          const speed = baseCrowdSpeed * (env.isPowerOut ? 0.85 : 1.0);
+          const step = Math.min(distance, speed * ai.speedMultiplier * dt);
+          const prevX = root.position.x;
+          const prevZ = root.position.z;
+          const dirX = dx / distance;
+          const dirZ = dz / distance;
+          root.position.x += dirX * step;
+          root.position.z += dirZ * step;
+          root.rotation.y = lerp(root.rotation.y, Math.atan2(dx, dz), Math.min(1, dt * 4.5));
+          env.resolveBoundsAndObstacles(root.position, 0.42);
+          env.clampHumanWalkable?.(root.position);
+          if (step > 0.002 && Math.hypot(root.position.x - prevX, root.position.z - prevZ) < step * 0.25) {
+            waypointIndex = (waypointIndex + 1) % route.length;
+          }
+          ai.isMoving = true;
+          ai.state = behavior === 'browse' ? 'BROWSING' : behavior === 'chat' ? 'CHATTING' : 'STROLLING';
+        }
+      }
+    }
+    root.position.y = env.getGroundHeight?.(root.position.x, root.position.z) ?? 0;
+
+    ai.walkPhase += dt * (ai.isMoving ? 6.2 : 1.8);
+    const gait = ai.isMoving ? Math.sin(ai.walkPhase) * 0.34 : 0;
+    legs[0].rotation.x = gait;
+    legs[1].rotation.x = -gait;
+    arms[0].rotation.x = swatTimer > 0 ? -1.35 + Math.sin(elapsed * 17 + phase) * 0.38 : -gait * 0.45;
+    arms[0].rotation.z = swatTimer > 0 ? -0.2 : 0;
+    arms[1].rotation.x = -gait * 0.4 + (behavior === 'chat' && pauseTimer > 0 ? Math.sin(elapsed * 3 + phase) * 0.16 : 0);
+    torso.rotation.z = behavior === 'chat' && pauseTimer > 0 ? Math.sin(elapsed * 2 + phase) * 0.035 : 0;
+    head.rotation.y = behavior === 'chat' && pauseTimer > 0 ? Math.sin(elapsed * 1.2 + phase) * 0.18 : 0;
+    if (clothes) {
+      animatePleatedCloth(clothes.geometry, clothes.basePositions, elapsed, windStrength, phase, ai.walkPhase, normalTick);
+    }
+  }
+
+  function alertSound() {
+    say('আহ! মশা কামড়ালো!', 1.5);
+    pauseTimer = Math.max(pauseTimer, 0.7);
+  }
+
+  function triggerEarTroll() {
+    if (addaCluster !== null) {
+      triggerClusterAlert(root.position, 6.0, true);
+    } else {
+      reactToWrongBite(root.position);
+    }
+  }
+
+  return {
+    root,
+    ai,
+    bloodGroup: ai.bloodGroup,
+    cameraMeshes: [lower, torso, cranium],
+    getHeadWorldPos,
+    getNearestSkinZone,
+    updateCrowd,
+    alertSound,
+    triggerEarTroll,
+    triggerClusterAlert,
+    reactToWrongBite,
+    getHandFanPush(_mosquitoPos, outVec) {
+      outVec.set(0, 0, 0);
+      return false;
+    },
+    dispose() {
+      scene.remove(root);
+      clothes?.geometry.dispose();
+    }
   };
 }

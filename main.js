@@ -1,15 +1,9 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 import { getLevelConfig } from './levels.js';
 import { createMosquito } from './mosquito.js';
 import { createEnvironment } from './environment.js';
-import { createHumanAgent, UNCLE_STATES } from './uncleAI.js';
+import { createHumanAgent, createCrowdPedestrian, UNCLE_STATES } from './uncleAI.js';
 import { createFlightController } from './controls.js';
 import { createAudioEngine } from './audio.js';
 import { createUI } from './ui.js';
@@ -20,14 +14,17 @@ const BITE_PROXIMITY = 1.18;
 const EGG_PROXIMITY = 1.45;
 const TROLL_PROXIMITY = 0.85;
 const TROLL_DURATION = 1.5;
+const CROWD_BLOOD_GROUPS = ['O+', 'A+', 'B+', 'AB+'];
+const CROWD_OUTFITS = ['lungi', 'panjabi', 'genji', 'office', 'saree', 'salwar', 'lungi', 'tshirt', 'office', 'saree', 'panjabi', 'salwar'];
+const CROWD_NAMES = ['Rafiq', 'Mina', 'Karim', 'Nila', 'Rahim', 'Shila', 'Hasan', 'Farida', 'Babul', 'Rina', 'Jamal', 'Sumi'];
 
 const ui = createUI();
 const audio = createAudioEngine();
 const gameContainer = document.getElementById('game');
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.03, 300);
-const humanCamera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.04, 280);
+const humanCamera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.05, 280);
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
@@ -41,70 +38,6 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.96;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 gameContainer.appendChild(renderer.domElement);
-
-const DhakaColorGradeShader = {
-  uniforms: {
-    tDiffuse: { value: null }
-  },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: `
-    uniform sampler2D tDiffuse;
-    varying vec2 vUv;
-    void main() {
-      vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 col = max(tex.rgb, vec3(0.0));
-      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      vec3 shadowTint = col * vec3(1.01, 0.96, 0.86);
-      vec3 highlightTint = col * vec3(1.07, 0.99, 0.89);
-      col = mix(shadowTint, highlightTint, smoothstep(0.14, 0.86, lum));
-      col = pow(col, vec3(1.03));
-      float dist = distance(vUv, vec2(0.5));
-      col *= 1.0 - smoothstep(0.45, 0.90, dist) * 0.22;
-      gl_FragColor = vec4(col, tex.a);
-    }
-  `
-};
-
-let composer = null;
-let ssaoPass = null;
-let bloomPass = null;
-let colorGradePass = null;
-try {
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-
-  try {
-    ssaoPass = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight);
-    ssaoPass.kernelRadius = 0.85;
-    ssaoPass.minDistance = 0.002;
-    ssaoPass.maxDistance = 0.085;
-    ssaoPass.output = SSAOPass.OUTPUT.Default;
-    composer.addPass(ssaoPass);
-  } catch (aoErr) {
-    console.warn('SSAOPass disabled, continuing without AO:', aoErr);
-    ssaoPass = null;
-  }
-
-  bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.28, // strength — gentle glow on filaments & embers only
-    0.20, // radius
-    1.15  // threshold — eliminates white glare on roads/walls
-  );
-  composer.addPass(bloomPass);
-  colorGradePass = new ShaderPass(DhakaColorGradeShader);
-  composer.addPass(colorGradePass);
-  composer.addPass(new OutputPass());
-} catch (err) {
-  console.warn('Post-processing disabled, falling back to direct render:', err);
-  composer = null;
-}
 
 const mosquito = createMosquito();
 scene.add(mosquito.root);
@@ -120,6 +53,9 @@ const skinTargetRing = new THREE.Mesh(
   })
 );
 skinTargetRing.visible = false;
+skinTargetRing.castShadow = false;
+skinTargetRing.receiveShadow = false;
+skinTargetRing.userData.excludeFromAO = true;
 scene.add(skinTargetRing);
 
 let env = null;
@@ -133,6 +69,10 @@ let elapsed = 0;
 let gameTimer = 210;
 let roundDuration = 210;
 let prevGustActive = false;
+let lakeSplashCooldown = 0;
+let netDeflectCooldown = 0;
+let addaAlertTimer = 0;
+let kettleSteamCooldown = 0;
 
 let sessionBP = 0;
 let endlessWave = 1;
@@ -153,6 +93,7 @@ const playerStats = {
   hp: 100,
   blood: 0,
   bites: 0,
+  totalBites: 0,
   swats: 0,
   eggsLaid: 0,
   invulnTimer: 0
@@ -169,7 +110,8 @@ const biteState = {
 
 const trollState = {
   human: null,
-  timer: 0
+  timer: 0,
+  buzzPopupCooldown: 0
 };
 
 function formatDuration(secs) {
@@ -197,6 +139,7 @@ function cleanupLevel() {
 
   trollState.human = null;
   trollState.timer = 0;
+  trollState.buzzPopupCooldown = 0;
   pendingNewsReport = null;
   rageTimer = 0;
   mosquito.setRageEyes(false);
@@ -204,10 +147,15 @@ function cleanupLevel() {
   playerStats.hp = 100;
   playerStats.blood = 0;
   playerStats.bites = 0;
+  playerStats.totalBites = 0;
   playerStats.swats = 0;
   playerStats.eggsLaid = 0;
   playerStats.invulnTimer = 0;
   prevGustActive = false;
+  lakeSplashCooldown = 0;
+  netDeflectCooldown = 0;
+  addaAlertTimer = 0;
+  kettleSteamCooldown = 0;
   mosquito.setBloodLevel(0);
 }
 
@@ -221,7 +169,36 @@ function loadLevelScene(levelId, gameMode) {
   env.loadLevel(currentConfig, renderer);
 
   const specs = mode === 'versus' ? [currentConfig.humans[0]] : currentConfig.humans;
-  humans = specs.map((spec) => createHumanAgent(scene, spec));
+  humans = specs.map((spec) => {
+    const h = createHumanAgent(scene, spec);
+    h.root.position.y = env.getGroundHeight(h.root.position.x, h.root.position.z);
+    return h;
+  });
+  if (mode !== 'versus') {
+    const routes = env.getPedestrianRoutes(levelId);
+    const targetGroup = mode === 'solo' ? currentConfig.targetBloodGroup : null;
+    const otherGroups = CROWD_BLOOD_GROUPS.filter((group) => group !== targetGroup);
+    routes.forEach((route, index) => {
+      const bloodGroup = targetGroup && index < 4
+        ? targetGroup
+        : targetGroup
+          ? otherGroups[(index - 4) % otherGroups.length]
+          : CROWD_BLOOD_GROUPS[index % CROWD_BLOOD_GROUPS.length];
+      const ped = createCrowdPedestrian(scene, {
+        ...route,
+        name: route.isVendor ? 'Cha Mama' : CROWD_NAMES[index % CROWD_NAMES.length],
+        bloodGroup,
+        outfit: route.outfit || CROWD_OUTFITS[index % CROWD_OUTFITS.length],
+        shirtIndex: index % 6,
+        lungiIndex: index % 4,
+        pantsIndex: index % 3,
+        walkSpeed: 0.62 + (index % 4) * 0.07
+      });
+      ped.root.position.y = env.getGroundHeight(ped.root.position.x, ped.root.position.z);
+      ped.updateCrowd(0, 0, env);
+      humans.push(ped);
+    });
+  }
   controls.setHumans(humans);
 
   const mods = ui.getModifiers();
@@ -248,23 +225,30 @@ function startGame(overrideLevelId) {
   if (ui.el.levelSelect) ui.el.levelSelect.value = String(chosenLevel);
   const chosenMode = ui.el.modeSelect.value;
 
-  audio.init();
-  loadLevelScene(chosenLevel, chosenMode);
-  ui.setupForMode(mode, currentConfig);
+  try {
+    audio.init();
+    loadLevelScene(chosenLevel, chosenMode);
+    ui.setupForMode(mode, currentConfig);
 
-  // Level 05 Pre-Mission CITY CORPORATION BOSS ALERT briefing (timer paused until launch)
-  if (chosenLevel === 5 && chosenMode !== 'versus') {
-    gameState = 'boss_brief';
-    controls.clearKeys();
-    controls.releaseLockSilently();
-    ui.showBossAlert();
-    audio.playBossSiren();
-    return;
+    // Level 05 Pre-Mission CITY CORPORATION BOSS ALERT briefing (timer paused until launch)
+    if (chosenLevel === 5 && chosenMode !== 'versus') {
+      gameState = 'boss_brief';
+      controls.clearKeys();
+      controls.releaseLockSilently();
+      ui.showBossAlert();
+      audio.playBossSiren();
+      return;
+    }
+
+    gameState = 'playing';
+    ui.setScreenState('playing');
+    controls.requestLock();
+  } catch (err) {
+    console.error('Failed to start mission:', err);
+    ui.showToast('Unable to launch level cleanly — please check console.', 'crimson');
+    gameState = 'menu';
+    ui.setScreenState('menu');
   }
-
-  gameState = 'playing';
-  ui.setScreenState('playing');
-  controls.requestLock();
 }
 
 function launchBossMission() {
@@ -339,6 +323,8 @@ function finishGame(win, reason, causeKey = '') {
     funnyTitle = 'সিলিং ফ্যানের বাড়িতে ক্রিকেট বল হয়ে গেছো!';
   } else if (causeKey === 'smoke') {
     funnyTitle = 'মশার কয়েলের ধোঁয়ায় দম বন্ধ হয়ে গেছে!';
+  } else if (causeKey === 'spray') {
+    funnyTitle = 'ওয়ার্ডের অ্যারোসল স্প্রেতে দম বন্ধ হয়ে গেছে!';
   } else if (causeKey === 'pots_emptied') {
     funnyTitle = 'সব জমানো পানি ফেলে দিয়েছে! ডিম পাড়ার জায়গাই নাই!';
   } else if (causeKey === 'timeout') {
@@ -508,6 +494,8 @@ function handlePrimaryAction() {
     controls.state.isBiting = true;
     controls.state.landed = false;
     updateLatchTransforms();
+    audio.playBiteSip();
+    ui.spawnComicPopup(target.worldPos, 'চুমুক!', 'bite', camera, mode === 'versus');
   }
 }
 
@@ -527,9 +515,11 @@ function handleHitMosquito(knockVec, damage, attackerName, isElectricRacket) {
 
   if (isElectricRacket) {
     audio.playZap();
+    ui.spawnComicPopup(controls.state.pos, 'পটাশ!', 'hit', camera, mode === 'versus');
     ui.showToast(mode === 'versus' ? `ZAP! Swat ${playerStats.swats + 1}/3` : `ZAP! ${attackerName} swatted you!`);
   } else {
     audio.playSlap();
+    ui.spawnComicPopup(controls.state.pos, 'পটাশ!', 'hit', camera, mode === 'versus');
     ui.showToast(`চটাস! ${attackerName} থাপ্পড় মেরেছে!`);
   }
 
@@ -583,11 +573,35 @@ function handleSpotEmptied(actorName, spot) {
 const clock = new THREE.Clock();
 const tmpHeadPos = new THREE.Vector3();
 
+function triggerAddaClusterAlert(clusterId, sourcePos, victimHuman = null) {
+  if (currentConfig?.theme !== 'tong_adda' || clusterId == null) return;
+  addaAlertTimer = 6.0;
+  for (const h of humans) {
+    if (h.ai.isPedestrian) {
+      if (h.ai.addaCluster === clusterId) {
+        h.triggerClusterAlert?.(sourcePos, 6.0, h === victimHuman);
+      }
+    } else if (sourcePos) {
+      h.alertSound(sourcePos, true);
+      h.say?.('ওই বেঞ্চে মশা! আসছি!', 2.2);
+    }
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
 
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
+  if (env && gameState !== 'intro') {
+    env.update(
+      dt,
+      elapsed,
+      gameState === 'playing' && mode === 'endless',
+      gameState === 'playing',
+      controls ? controls.state.pos : null
+    );
+  }
 
   let isFeedingNow = false;
   let actionLabel = '';
@@ -599,6 +613,22 @@ function animate() {
 
   if (gameState === 'playing') {
     playerStats.invulnTimer = Math.max(0, playerStats.invulnTimer - dt);
+    lakeSplashCooldown = Math.max(0, lakeSplashCooldown - dt);
+    netDeflectCooldown = Math.max(0, netDeflectCooldown - dt);
+    addaAlertTimer = Math.max(0, addaAlertTimer - dt);
+    kettleSteamCooldown = Math.max(0, kettleSteamCooldown - dt);
+
+    const powerEvt = env.consumePowerEvent?.();
+    if (powerEvt === 'outage') {
+      ui.showToast('⚡ লোডশেডিং! ফ্যান বন্ধ — এখনই কামড়ানোর সেরা সুযোগ!', 'success');
+    } else if (powerEvt === 'restored') {
+      ui.showToast('💡 কারেন্ট চলে এসেছে! ফ্যানের বাতাস থেকে সাবধান!', 'crimson');
+    }
+
+    const sprayEvt = env.consumeSprayEvent?.();
+    if (sprayEvt === 'start') {
+      ui.showToast('🧴 ওয়ার্ডে অ্যারোসল স্প্রে! মাঝের করিডোর বা অন্য সারিতে সরে যাও!', 'crimson');
+    }
 
     if (mode === 'endless') {
       endlessTime += dt;
@@ -641,23 +671,31 @@ function animate() {
       },
       onZap: () => audio.playZap(),
       onSlapSwing: () => audio.playSlap(),
+      onSwatMiss: (racketWorldPos) => {
+        audio.playSwatMiss();
+        ui.spawnComicPopup(racketWorldPos, 'ফস!', 'miss', camera, mode === 'versus');
+      },
       onHitMosquito: handleHitMosquito,
       onSpotEmptied: handleSpotEmptied
     };
 
     if (mode === 'solo' || mode === 'endless') {
       for (const h of humans) {
-        h.updateAI(
-          dt,
-          elapsed,
-          controls.state.pos,
-          speed,
-          playerStats.invulnTimer,
-          biteState.active,
-          env,
-          humanCallbacks,
-          mods.alertRadiusMult
-        );
+        if (h.ai.isPedestrian) {
+          h.updateCrowd(dt, elapsed, env);
+        } else {
+          h.updateAI(
+            dt,
+            elapsed,
+            controls.state.pos,
+            speed,
+            playerStats.invulnTimer,
+            biteState.active,
+            env,
+            humanCallbacks,
+            mods.alertRadiusMult
+          );
+        }
       }
     } else if (humans[0]) {
       humans[0].updatePlayer2(
@@ -679,10 +717,16 @@ function animate() {
 
       const t = clamp(biteState.timer / biteState.duration, 0, 1);
       if (mode === 'solo' || mode === 'endless') {
-        const gain = 100 / currentConfig.bitesToFill;
-        playerStats.blood = clamp(biteState.startBlood + gain * t, 0, 100);
-        actionProgress = playerStats.blood / 100;
-        mosquito.setBloodLevel(playerStats.blood / 100);
+        const targetBloodGroup = mode === 'solo' ? currentConfig.targetBloodGroup : null;
+        if (targetBloodGroup) {
+          actionProgress = t;
+          mosquito.setBloodLevel(playerStats.blood / 100);
+        } else {
+          const gain = 100 / currentConfig.bitesToFill;
+          playerStats.blood = clamp(biteState.startBlood + gain * t, 0, 100);
+          actionProgress = playerStats.blood / 100;
+          mosquito.setBloodLevel(playerStats.blood / 100);
+        }
         actionLabel = `BITING ${biteState.zone.label.toUpperCase()}…`;
       } else {
         actionProgress = t;
@@ -704,26 +748,41 @@ function animate() {
         controls.state.vel.copy(awayVec);
         playerStats.invulnTimer = Math.max(playerStats.invulnTimer, 0.8);
 
-        bittenHuman.alertSound(controls.state.pos, true);
-        sessionBP += 15;
-        ui.awardBP(15);
-        if (mode === 'endless') endlessScore += 15;
-
-        if (mode === 'solo' || mode === 'endless') {
-          const step = 100 / currentConfig.bitesToFill;
-          playerStats.blood = Math.min(100, Math.round(biteState.startBlood + step));
+        const targetBloodGroup = mode === 'solo' ? currentConfig.targetBloodGroup : null;
+        const wrongBloodGroup = targetBloodGroup && bittenHuman.bloodGroup !== targetBloodGroup;
+        if (wrongBloodGroup) {
+          bittenHuman.reactToWrongBite(controls.state.pos);
+          triggerAddaClusterAlert(bittenHuman.ai.addaCluster, bittenHuman.root.position, bittenHuman);
+          audio.playSlap();
+          ui.showToast(`❌ এটা ${bittenHuman.bloodGroup} রক্ত! আমার ${targetBloodGroup} রক্ত লাগবে!`, 'crimson');
           mosquito.setBloodLevel(playerStats.blood / 100);
-          if (playerStats.blood >= 100) {
-            ui.showToast('+15 BP! Blood full — Right-Click near a BREEDING SPOT to lay eggs!');
-          } else {
-            ui.showToast(`+15 BP! Bite landed (${Math.round(playerStats.blood)}% blood)`);
-          }
         } else {
-          playerStats.bites++;
-          mosquito.setBloodLevel(0);
-          ui.showToast(`BITE CONFIRMED — ${playerStats.bites}/3!`);
-          if (playerStats.bites >= 3) {
-            finishGame(true, 'Player 1 landed three full blood bites!', 'versus_p1');
+          bittenHuman.alertSound(controls.state.pos, true);
+          triggerAddaClusterAlert(bittenHuman.ai.addaCluster, bittenHuman.root.position, bittenHuman);
+          playerStats.totalBites++;
+          sessionBP += 15;
+          ui.awardBP(15);
+          if (mode === 'endless') endlessScore += 15;
+
+          if (mode === 'solo' || mode === 'endless') {
+            const step = 100 / currentConfig.bitesToFill;
+            playerStats.blood = Math.min(100, Math.round(biteState.startBlood + step));
+            mosquito.setBloodLevel(playerStats.blood / 100);
+            if (targetBloodGroup) {
+              audio.playBloodMatchChime();
+              ui.showToast(`🩸 দারুণ! ${targetBloodGroup} রক্ত সংগ্রহ হয়েছে!`, 'success');
+            } else if (playerStats.blood >= 100) {
+              ui.showToast('+15 BP! Blood full — Right-Click near a BREEDING SPOT to lay eggs!');
+            } else {
+              ui.showToast(`+15 BP! Bite landed (${Math.round(playerStats.blood)}% blood)`);
+            }
+          } else {
+            playerStats.bites++;
+            mosquito.setBloodLevel(0);
+            ui.showToast(`BITE CONFIRMED — ${playerStats.bites}/3!`);
+            if (playerStats.bites >= 3) {
+              finishGame(true, 'Player 1 landed three full blood bites!', 'versus_p1');
+            }
           }
         }
       }
@@ -732,7 +791,13 @@ function animate() {
       // Ear-Buzz "Bzzzz" Troll check (hover <= 0.85m from ear/head for 1.5s)
       let nearHeadHuman = null;
       for (const h of humans) {
-        if (h.ai.state === UNCLE_STATES.STUNNED_SLAP) continue;
+        const isCalmAdda =
+          h.ai.isPedestrian &&
+          h.ai.addaCluster != null &&
+          !h.ai.isVendor &&
+          (h.ai.clusterAlertTimer ?? 0) <= 0;
+        const canTrollTarget = (!h.ai.isPedestrian && h.ai.state !== UNCLE_STATES.STUNNED_SLAP) || isCalmAdda;
+        if (!canTrollTarget) continue;
         h.getHeadWorldPos(tmpHeadPos);
         if (controls.state.pos.distanceTo(tmpHeadPos) <= TROLL_PROXIMITY) {
           nearHeadHuman = h;
@@ -744,16 +809,27 @@ function animate() {
         if (trollState.human !== nearHeadHuman) {
           trollState.human = nearHeadHuman;
           trollState.timer = 0;
+          trollState.buzzPopupCooldown = 0;
         }
         trollState.timer += dt;
+        trollState.buzzPopupCooldown -= dt;
+        if (trollState.buzzPopupCooldown <= 0) {
+          trollState.buzzPopupCooldown = 0.62;
+          ui.spawnComicPopup(tmpHeadPos, 'ভনভন...', 'troll', camera, mode === 'versus');
+        }
         trollProgress = clamp(trollState.timer / TROLL_DURATION, 0, 1);
 
         if (trollState.timer >= TROLL_DURATION) {
           trollState.timer = 0;
+          trollState.buzzPopupCooldown = 0;
           trollProgress = 0;
           nearHeadHuman.triggerEarTroll();
+          if (nearHeadHuman.ai.addaCluster != null) {
+            triggerAddaClusterAlert(nearHeadHuman.ai.addaCluster, tmpHeadPos, nearHeadHuman);
+          }
           audio.playSlap();
           audio.playRewardChime();
+          ui.spawnComicPopup(tmpHeadPos, 'চটাস!', 'hit', camera, mode === 'versus');
           sessionBP += 25;
           ui.awardBP(25);
           if (mode === 'endless') endlessScore += 25;
@@ -761,6 +837,7 @@ function animate() {
         }
       } else {
         trollState.timer = Math.max(0, trollState.timer - dt * 1.4);
+        trollState.buzzPopupCooldown = 0;
         trollProgress = clamp(trollState.timer / TROLL_DURATION, 0, 1);
       }
 
@@ -792,6 +869,9 @@ function animate() {
           controls.state.vel.addScaledVector(fanPushVec, dt * 1.9);
         }
       }
+      if (env.getCeilingFanDownwash?.(controls.state.pos, fanPushVec)) {
+        controls.state.vel.addScaledVector(fanPushVec, dt * 2.0);
+      }
     }
 
     controls.update(dt, elapsed);
@@ -812,23 +892,63 @@ function animate() {
       }
     }
 
+    if (!biteState.active && env.checkLakeSurfaceGuard?.(controls.state.pos, controls.state.vel)) {
+      controls.state.landed = false;
+      controls.state.landingCooldown = 0.25;
+      if (lakeSplashCooldown <= 0) {
+        lakeSplashCooldown = 2.0;
+        audio.playSplash();
+        ui.showToast('🌊 লেকের ঢেউ! স্থির ডাবের খোসা বা নৌকায় ডিম পাড়ো!', 'crimson');
+      }
+    }
+
+    if (!biteState.active && env.resolveMosquitoNetCollision?.(controls.state.pos, controls.state.vel)) {
+      controls.state.landed = false;
+      controls.state.landingCooldown = 0.18;
+      if (netDeflectCooldown <= 0) {
+        netDeflectCooldown = 1.8;
+        ui.showToast('🕸️ মশারি বন্ধ! খোলা ফাঁক দিয়ে ঢোকো!');
+      }
+    }
+
+    if (!biteState.active && env.getKettleSteamUpdraft?.(controls.state.pos, controls.state.vel, dt)) {
+      controls.state.landed = false;
+      controls.state.landingCooldown = 0.2;
+      if (kettleSteamCooldown <= 0) {
+        kettleSteamCooldown = 2.4;
+        ui.showToast('☕ চায়ের কেটলির গরম ভাপ! একটু পাশ কাটিয়ে ওড়ো!', 'crimson');
+      }
+    }
+
     if (env.isGustActive && !prevGustActive) {
-      ui.showToast('Strong monsoon wind gust! Land to hold position.');
+      ui.showToast(
+        currentConfig.theme === 'dhanmondi_lake'
+          ? '🍃 লেকের দমকা হাওয়া! গাছ, বেঞ্চ বা ভ্যানের আড়ালে আশ্রয় নিন!'
+          : 'Strong monsoon wind gust! Land to hold position.'
+      );
     }
     prevGustActive = env.isGustActive;
 
     const smoke = env.getCoilSmokeExposure(controls.state.pos);
-    smokeExposure = smoke.exposure;
+    const sprayExposure = env.getWardSprayExposure?.(controls.state.pos) ?? 0;
+    smokeExposure = Math.max(smoke.exposure, sprayExposure);
     nearestCoilDist = smoke.nearestDist;
 
-    if (smokeExposure > 0 && !biteState.active) {
-      playerStats.hp = clamp(playerStats.hp - smokeExposure * smoke.dps * mods.smokeDpsMult * dt, 0, 100);
-      controls.state.vel.addScaledVector(smoke.pushVec, smokeExposure * 7.5 * dt);
+    if (smoke.exposure > 0 && !biteState.active) {
+      playerStats.hp = clamp(playerStats.hp - smoke.exposure * smoke.dps * mods.smokeDpsMult * dt, 0, 100);
+      controls.state.vel.addScaledVector(smoke.pushVec, smoke.exposure * 7.5 * dt);
       if (Math.random() < dt * 0.55) {
         ui.showToast('Coil smoke is draining your health!');
       }
       if (playerStats.hp <= 0) {
         finishGame(false, 'You inhaled too much mosquito coil smoke.', 'smoke');
+      }
+    }
+
+    if (sprayExposure > 0 && !biteState.active && gameState === 'playing') {
+      playerStats.hp = clamp(playerStats.hp - sprayExposure * 13 * mods.smokeDpsMult * dt, 0, 100);
+      if (playerStats.hp <= 0) {
+        finishGame(false, 'You stayed too long inside the hospital aerosol spray.', 'spray');
       }
     }
 
@@ -851,6 +971,11 @@ function animate() {
     });
 
     const activeUnlaidCount = env.spots.filter((s) => s.active && !s.eggsLaid).length;
+    const wantedStars = clamp(
+      Math.floor(playerStats.totalBites * 0.85 + playerStats.eggsLaid * 1.35 + (rageTimer > 0 ? 1 : 0)),
+      0,
+      5
+    );
     ui.updateHUD(dt, {
       mode,
       levelConfig: currentConfig,
@@ -872,12 +997,31 @@ function animate() {
       smokeExposure,
       invulnTimer: playerStats.invulnTimer,
       gustActive: env.isGustActive,
+      powerOut: env.isPowerOut ?? false,
+      sprayActive: env.isSprayActive ?? false,
+      addaAlertActive: addaAlertTimer > 0,
       rageTimer,
+      wantedStars,
       endlessWave,
       endlessScore: Math.floor(endlessScore)
     });
 
     ui.updateSpeechBubbles(humans, camera, mode === 'versus');
+    ui.updateBloodScannerTags(
+      humans,
+      controls.state.pos,
+      camera,
+      mode === 'solo' ? currentConfig.targetBloodGroup : null,
+      mode === 'versus'
+    );
+    ui.updateRadar(
+      controls.state.pos,
+      controls.state.yaw,
+      env.spots,
+      humans,
+      mode === 'solo' ? currentConfig.targetBloodGroup : null,
+      elapsed
+    );
   } else if (gameState === 'menu') {
     const shopOpen = ui.el.shopOverlay && ui.el.shopOverlay.style.display === 'flex';
     if (shopOpen) {
@@ -889,8 +1033,12 @@ function animate() {
       camera.lookAt(-2.5, 2.25, 2.5);
     } else {
       const orbitAngle = elapsed * 0.14;
-      camera.position.set(Math.cos(orbitAngle) * 16.5, 5.8, Math.sin(orbitAngle) * 14.5);
-      camera.lookAt(0, 1.5, -2);
+      const isIndoorMenu = Boolean(currentConfig?.bounds?.isIndoor);
+      const rx = isIndoorMenu ? 7.6 : 16.5;
+      const rz = isIndoorMenu ? 6.8 : 14.5;
+      const camY = isIndoorMenu ? 3.4 : 5.8;
+      camera.position.set(Math.cos(orbitAngle) * rx, camY, Math.sin(orbitAngle) * rz);
+      camera.lookAt(0, isIndoorMenu ? 1.4 : 1.5, isIndoorMenu ? -0.5 : -2);
       mosquito.root.position.set(-2.5, 2.2 + Math.sin(elapsed * 2) * 0.08, 2.5);
       mosquito.root.rotation.set(0.08, -orbitAngle, 0.12, 'YXZ');
     }
@@ -959,7 +1107,6 @@ function animate() {
     return;
   }
 
-  if (env) env.update(dt, elapsed, gameState === 'playing' && mode === 'endless', camera);
   audio.update(dt, {
     active: gameState === 'playing',
     paused: gameState !== 'playing',
@@ -998,8 +1145,7 @@ function animate() {
   } else {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    if (composer) composer.render();
-    else renderer.render(scene, camera);
+    renderer.render(scene, camera);
   }
 }
 
@@ -1049,6 +1195,11 @@ async function bootstrap() {
     return next;
   });
 
+  ui.el.levelSelect?.addEventListener('change', () => {
+    if (gameState === 'menu') {
+      loadLevelScene(Number(ui.el.levelSelect.value) || 1, ui.el.modeSelect?.value || 'solo');
+    }
+  });
   ui.el.playBtn.addEventListener('click', () => startGame());
   ui.el.bossStartBtn?.addEventListener('click', launchBossMission);
   ui.el.newsContinueBtn?.addEventListener('click', () => {
@@ -1173,9 +1324,7 @@ async function bootstrap() {
     const h = window.innerHeight;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(w, h);
-    if (composer) composer.setSize(w, h);
-    if (ssaoPass) ssaoPass.setSize(w, h);
-    if (bloomPass) bloomPass.resolution.set(w, h);
+    if (env) env.setSmokeViewportHeight(h * renderer.getPixelRatio());
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     humanCamera.aspect = w / h;

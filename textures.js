@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+const dhakaClothTextures = new Map();
+let clothRoughnessTexture = null;
+
 function createCanvas(w, h) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -27,7 +30,7 @@ function createRng(seed = 1337) {
 }
 
 /**
- * Procedural soft radial Gaussian smoke sprite fading from 0.28 center alpha to 0.0 edges.
+ * Procedural soft radial Gaussian smoke sprite fading smoothly from a soft center to transparent edges.
  * Completely eliminates opaque/bubble-like spherical coil smoke and steam artifacts.
  */
 export function createSoftSmokeTexture() {
@@ -47,8 +50,9 @@ export function createSoftSmokeTexture() {
       const ny = (y - half) / half;
       const rSq = nx * nx + ny * ny;
       const gauss = Math.exp(-rSq / twoSigmaSq);
-      const edgeFade = Math.max(0, 1 - Math.sqrt(rSq));
-      const alpha = Math.max(0, Math.min(1, gauss * edgeFade * 0.28));
+      const radialDistance = Math.sqrt(rSq);
+      const edgeFade = 1 - THREE.MathUtils.smoothstep(radialDistance, 0.68, 1.0);
+      const alpha = Math.max(0, Math.min(1, gauss * edgeFade * 0.34));
       const idx = (y * size + x) * 4;
       d[idx] = 232;
       d[idx + 1] = 234;
@@ -224,6 +228,50 @@ export function createDhakaAsphaltPBR(repeatX = 10, repeatY = 10) {
 }
 
 export const createDhakaRoadPBR = createDhakaAsphaltPBR;
+
+export function createHumanSkinPBR() {
+  const size = 512;
+  const rng = createRng(5521);
+  const [diffC, diff] = createCanvas(size, size);
+  const [bumpC, bump] = createCanvas(size, size);
+  const [roughC, rough] = createCanvas(size, size);
+
+  diff.fillStyle = '#ffffff';
+  diff.fillRect(0, 0, size, size);
+  bump.fillStyle = '#808080';
+  bump.fillRect(0, 0, size, size);
+  rough.fillStyle = '#d4d4d4';
+  rough.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 9000; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const tone = rng() > 0.5 ? 218 : 238;
+    diff.fillStyle = `rgba(${tone},${tone},${tone},0.1)`;
+    diff.fillRect(x, y, 1, 1);
+    const pore = Math.floor(98 + rng() * 62);
+    bump.fillStyle = `rgb(${pore},${pore},${pore})`;
+    bump.fillRect(x, y, 1, 1);
+    const roughness = Math.floor(190 + rng() * 55);
+    rough.fillStyle = `rgb(${roughness},${roughness},${roughness})`;
+    rough.fillRect(x, y, 2, 2);
+  }
+
+  for (let i = 0; i < 80; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    diff.fillStyle = `rgba(150,92,68,${0.04 + rng() * 0.08})`;
+    diff.beginPath();
+    diff.ellipse(x, y, 1.2 + rng() * 1.8, 1.2 + rng() * 1.8, 0, 0, Math.PI * 2);
+    diff.fill();
+  }
+
+  return {
+    map: makeDataTexture(diffC, 1, 1, true),
+    bumpMap: makeDataTexture(bumpC, 1, 1, false),
+    roughnessMap: makeDataTexture(roughC, 1, 1, false)
+  };
+}
 
 /**
  * 1024x1024 Herringbone & Running-Bond Dhaka Park Brick Walkway PBR (Image 2 reference).
@@ -419,39 +467,50 @@ export function createCNGRearTexture() {
   return makeDataTexture(c, 1, 1, true);
 }
 
+const cachedSignTextures = new Map();
+
+function markCachedTex(tex) {
+  tex.userData = { ...(tex.userData || {}), cached: true };
+  return tex;
+}
+
 /**
- * 1024x512 Fuchka-Chotpoti Cart Yellow & Red Panels (Image 7 reference).
+ * 512x256 Fuchka-Chotpoti Cart Yellow & Red Panels (Image 7 reference).
  */
 export function createFuchkaCartTexture(variant = 'side') {
-  const w = 1024;
-  const h = 512;
+  const cacheKey = `fuchka:${variant}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const w = 512;
+  const h = 256;
   const rng = createRng(9122);
   const [c, ctx] = createCanvas(w, h);
 
   ctx.fillStyle = '#ebc323';
   ctx.fillRect(0, 0, w, h);
   ctx.strokeStyle = '#184e2a';
-  ctx.lineWidth = 22;
-  ctx.strokeRect(12, 12, w - 24, h - 24);
+  ctx.lineWidth = 11;
+  ctx.strokeRect(6, 6, w - 12, h - 12);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#b3181e';
 
   if (variant === 'banner') {
-    ctx.font = '700 128px "Hind Siliguri", Arial, sans-serif';
-    ctx.fillText('ফুচকা চটপটি', w / 2, h / 2 + 8);
+    ctx.font = '700 64px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ফুচকা চটপটি', w / 2, h / 2 + 4);
   } else {
-    ctx.font = '700 84px "Hind Siliguri", Arial, sans-serif';
-    ctx.fillText('এখানে পাওয়া যায়', w / 2, 155);
-    ctx.fillText('মজাদার ফুচকা চটপটি', w / 2, 325);
+    ctx.font = '700 42px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('এখানে পাওয়া যায়', w / 2, 78);
+    ctx.fillText('মজাদার ফুচকা চটপটি', w / 2, 164);
   }
 
-  for (let i = 0; i < 850; i++) {
+  for (let i = 0; i < 360; i++) {
     ctx.fillStyle = `rgba(38,28,16,${rng() * 0.14})`;
-    ctx.fillRect(rng() * w, rng() * h, 4 + rng() * 14, 2 + rng() * 8);
+    ctx.fillRect(rng() * w, rng() * h, 2 + rng() * 7, 1 + rng() * 4);
   }
-  return makeDataTexture(c, 1, 1, true);
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
 }
 
 /**
@@ -539,49 +598,52 @@ export function createNeonSignTexture(text = 'নান্না বিরিয়
  * Farmgate Metro Station, Khamarbari Building, and Pillar Signboards (Image 4 reference).
  */
 export function createFarmgateSignTexture(variant = 'station') {
-  const [c, ctx] = createCanvas(1024, 256);
+  const cacheKey = `farmgate_sign:${variant}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const [c, ctx] = createCanvas(512, 128);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   if (variant === 'khamarbari') {
     ctx.fillStyle = '#175e38';
-    ctx.fillRect(0, 0, 1024, 256);
+    ctx.fillRect(0, 0, 512, 128);
     ctx.strokeStyle = '#e8eee9';
-    ctx.lineWidth = 14;
-    ctx.strokeRect(10, 10, 1004, 236);
+    ctx.lineWidth = 7;
+    ctx.strokeRect(5, 5, 502, 118);
     ctx.fillStyle = '#f5faf6';
-    ctx.font = '700 124px "Hind Siliguri", Arial, sans-serif';
-    ctx.fillText('খামারবাড়ি', 512, 134);
+    ctx.font = '700 62px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('খামারবাড়ি', 256, 67);
   } else {
     // White & terracotta-orange Dhaka Metro station header ("ফার্মগেট  [MRT]  Farmgate")
     ctx.fillStyle = '#ece9e2';
-    ctx.fillRect(0, 0, 1024, 256);
+    ctx.fillRect(0, 0, 512, 128);
     ctx.fillStyle = '#c43e2b';
-    ctx.fillRect(0, 0, 1024, 26);
-    ctx.fillRect(0, 230, 1024, 26);
+    ctx.fillRect(0, 0, 512, 13);
+    ctx.fillRect(0, 115, 512, 13);
 
-    // MRT circular red & green logo in center
     ctx.fillStyle = '#cf2e2e';
     ctx.beginPath();
-    ctx.arc(512, 128, 72, Math.PI, 0);
+    ctx.arc(256, 64, 36, Math.PI, 0);
     ctx.fill();
     ctx.fillStyle = '#186b3a';
     ctx.beginPath();
-    ctx.arc(512, 128, 72, 0, Math.PI);
+    ctx.arc(256, 64, 36, 0, Math.PI);
     ctx.fill();
     ctx.fillStyle = '#f2f2ef';
     ctx.beginPath();
-    ctx.ellipse(512, 128, 46, 18, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(256, 64, 23, 9, -0.15, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#1c1d21';
-    ctx.font = '700 76px "Hind Siliguri", Arial, sans-serif';
-    ctx.fillText('ফার্মগেট', 235, 132);
-    ctx.font = 'bold 70px Arial, sans-serif';
-    ctx.fillText('Farmgate', 795, 132);
+    ctx.font = '700 38px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ফার্মগেট', 118, 66);
+    ctx.font = 'bold 35px Arial, sans-serif';
+    ctx.fillText('Farmgate', 398, 66);
   }
 
-  return makeDataTexture(c, 1, 1, true);
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
 }
 
 /**
@@ -846,39 +908,205 @@ export function createTankPBR() {
 }
 
 export function createLungiTexture() {
-  const size = 256;
+  const size = 512;
+  const rng = createRng(811);
   const [c, ctx] = createCanvas(size, size);
   ctx.fillStyle = '#25394d';
   ctx.fillRect(0, 0, size, size);
 
-  const step = 32;
+  const step = 64;
   for (let i = 0; i < size; i += step) {
-    ctx.fillStyle = i % 64 === 0 ? 'rgba(196,174,132,0.52)' : 'rgba(132,42,48,0.48)';
-    ctx.fillRect(i, 0, 10, size);
-    ctx.fillRect(0, i, size, 10);
-    ctx.fillStyle = 'rgba(235,222,192,0.25)';
-    ctx.fillRect(i + 14, 0, 3, size);
-    ctx.fillRect(0, i + 14, size, 3);
+    ctx.fillStyle = i % 128 === 0 ? 'rgba(196,174,132,0.45)' : 'rgba(132,42,48,0.38)';
+    ctx.fillRect(i, 0, 12, size);
+    ctx.fillRect(0, i, size, 12);
+    ctx.fillStyle = 'rgba(235,222,192,0.22)';
+    ctx.fillRect(i + 18, 0, 3, size);
+    ctx.fillRect(0, i + 18, size, 3);
   }
+
+  for (let i = 0; i < size; i += 3) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.018)' : 'rgba(0,0,0,0.025)';
+    ctx.fillRect(0, i, size, 1);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.014)' : 'rgba(0,0,0,0.02)';
+    ctx.fillRect(i, 0, 1, size);
+  }
+
+  for (let i = 0; i < 1800; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const light = rng() > 0.55;
+    ctx.fillStyle = light ? 'rgba(240,226,194,0.045)' : 'rgba(0,0,0,0.055)';
+    ctx.fillRect(x, y, 1 + rng() * 5, 1);
+  }
+
+  const foldShade = ctx.createLinearGradient(0, 0, size, 0);
+  foldShade.addColorStop(0, 'rgba(0,0,0,0.18)');
+  foldShade.addColorStop(0.18, 'rgba(255,255,255,0.035)');
+  foldShade.addColorStop(0.5, 'rgba(0,0,0,0.09)');
+  foldShade.addColorStop(0.82, 'rgba(255,255,255,0.025)');
+  foldShade.addColorStop(1, 'rgba(0,0,0,0.16)');
+  ctx.fillStyle = foldShade;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = 'rgba(230,216,185,0.32)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(5, 5, size - 10, size - 10);
+  ctx.strokeStyle = 'rgba(18,27,38,0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(11, 11, size - 22, size - 22);
+
+  const hem = ctx.createLinearGradient(0, size - 22, 0, size);
+  hem.addColorStop(0, 'rgba(12,21,31,0)');
+  hem.addColorStop(1, 'rgba(12,21,31,0.3)');
+  ctx.fillStyle = hem;
+  ctx.fillRect(0, size - 22, size, 22);
 
   return makeDataTexture(c, 2, 2, true);
 }
 
 export function createShirtTexture(baseHex = '#415d4d') {
-  const size = 128;
+  const size = 256;
   const rng = createRng(552);
   const [c, ctx] = createCanvas(size, size);
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
   for (let y = 0; y < size; y += 2) {
-    ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+    ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.045)';
     ctx.fillRect(0, y, size, 1);
   }
-  for (let i = 0; i < 400; i++) {
-    ctx.fillStyle = `rgba(255,255,255,${rng() * 0.04})`;
-    ctx.fillRect(rng() * size, rng() * size, 2, 2);
+  for (let x = 0; x < size; x += 3) {
+    ctx.fillStyle = x % 2 === 0 ? 'rgba(255,255,255,0.016)' : 'rgba(0,0,0,0.022)';
+    ctx.fillRect(x, 0, 1, size);
   }
+  for (let i = 0; i < 400; i++) {
+    ctx.fillStyle = `rgba(255,255,255,${rng() * 0.035})`;
+    ctx.fillRect(rng() * size, rng() * size, 1 + rng() * 2, 1);
+  }
+  const sideShade = ctx.createLinearGradient(0, 0, size, 0);
+  sideShade.addColorStop(0, 'rgba(0,0,0,0.12)');
+  sideShade.addColorStop(0.2, 'rgba(255,255,255,0.025)');
+  sideShade.addColorStop(0.52, 'rgba(0,0,0,0.035)');
+  sideShade.addColorStop(0.82, 'rgba(255,255,255,0.018)');
+  sideShade.addColorStop(1, 'rgba(0,0,0,0.1)');
+  ctx.fillStyle = sideShade;
+  ctx.fillRect(0, 0, size, size);
   return makeDataTexture(c, 2, 2, true);
+}
+
+export function createDhakaClothPBR(pattern = 'plaid', _baseHex = '#42634f') {
+  const cached = dhakaClothTextures.get(pattern);
+  if (cached) return cached;
+
+  const size = 1024;
+  const rng = createRng(7341 + pattern.length * 17);
+  const [mapCanvas, map] = createCanvas(size, size);
+  const [bumpCanvas, bump] = createCanvas(size, size);
+
+  map.fillStyle = '#ffffff';
+  map.fillRect(0, 0, size, size);
+  bump.fillStyle = '#808080';
+  bump.fillRect(0, 0, size, size);
+
+  if (pattern === 'genji') {
+    for (let x = 0; x < size; x += 16) {
+      map.fillStyle = x % 32 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(90,84,76,0.09)';
+      map.fillRect(x, 0, 4, size);
+      bump.fillStyle = x % 32 === 0 ? '#a4a4a4' : '#696969';
+      bump.fillRect(x, 0, 4, size);
+    }
+  } else if (pattern === 'saree') {
+    map.strokeStyle = 'rgba(231,188,111,0.72)';
+    map.lineWidth = 18;
+    map.strokeRect(22, 22, size - 44, size - 44);
+    map.strokeStyle = 'rgba(245,219,165,0.6)';
+    map.lineWidth = 5;
+    map.strokeRect(43, 43, size - 86, size - 86);
+    for (let y = 110; y < size; y += 180) {
+      for (let x = 110; x < size; x += 180) {
+        map.fillStyle = 'rgba(248,215,155,0.38)';
+        map.beginPath();
+        map.ellipse(x, y, 17, 34, Math.PI / 4, 0, Math.PI * 2);
+        map.fill();
+      }
+    }
+  } else if (pattern === 'vest') {
+    map.fillStyle = 'rgba(108,20,24,0.45)';
+    map.fillRect(0, size * 0.39, size, 22);
+    map.fillStyle = 'rgba(255,222,140,0.72)';
+    map.fillRect(0, size * 0.68, size, 34);
+    bump.fillStyle = '#9b9b9b';
+    bump.fillRect(0, size * 0.68, size, 34);
+  } else if (pattern === 'plain') {
+    for (let x = 0; x < size; x += 18) {
+      map.fillStyle = x % 36 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.04)';
+      map.fillRect(x, 0, 2, size);
+      bump.fillStyle = x % 36 === 0 ? '#929292' : '#747474';
+      bump.fillRect(x, 0, 2, size);
+    }
+  } else {
+    const spacing = pattern === 'lungi' ? 112 : 144;
+    for (let i = 0; i <= size; i += spacing) {
+      const tone = pattern === 'lungi' ? 0.28 : 0.20;
+      map.fillStyle = `rgba(236,226,194,${tone})`;
+      map.fillRect(i, 0, 9, size);
+      map.fillRect(0, i, size, 9);
+      map.fillStyle = 'rgba(20,25,30,0.22)';
+      map.fillRect(i + 15, 0, 4, size);
+      map.fillRect(0, i + 15, size, 4);
+      bump.fillStyle = '#a0a0a0';
+      bump.fillRect(i, 0, 7, size);
+      bump.fillRect(0, i, size, 7);
+    }
+  }
+
+  for (let i = 0; i < 4600; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const light = rng() > 0.52;
+    map.fillStyle = light ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
+    map.fillRect(x, y, 1 + rng() * 3, 1);
+    const relief = Math.floor(116 + rng() * 28);
+    bump.fillStyle = `rgba(${relief},${relief},${relief},0.42)`;
+    bump.fillRect(x, y, 1, 2 + rng() * 3);
+  }
+
+  if (!clothRoughnessTexture) {
+    const [roughCanvas, rough] = createCanvas(128, 128);
+    rough.fillStyle = '#d1d1d1';
+    rough.fillRect(0, 0, 128, 128);
+    clothRoughnessTexture = makeDataTexture(roughCanvas, 2, 2, false);
+  }
+
+  const result = {
+    map: makeDataTexture(mapCanvas, 2, 2, true),
+    bumpMap: makeDataTexture(bumpCanvas, 2, 2, false),
+    roughnessMap: clothRoughnessTexture
+  };
+  dhakaClothTextures.set(pattern, result);
+  return result;
+}
+
+export function createDhakaCurtainTexture() {
+  const [canvas, ctx] = createCanvas(512, 768);
+  ctx.fillStyle = '#4b3020';
+  ctx.fillRect(0, 0, 512, 768);
+  const folds = ctx.createLinearGradient(0, 0, 512, 0);
+  folds.addColorStop(0, '#754a2e');
+  folds.addColorStop(0.16, '#9a6840');
+  folds.addColorStop(0.34, '#583922');
+  folds.addColorStop(0.52, '#a77548');
+  folds.addColorStop(0.72, '#5b3b24');
+  folds.addColorStop(0.88, '#986642');
+  folds.addColorStop(1, '#573720');
+  ctx.fillStyle = folds;
+  ctx.fillRect(12, 0, 488, 768);
+  ctx.fillStyle = 'rgba(246,205,134,0.42)';
+  for (let y = 110; y < 768; y += 68) ctx.fillRect(12, y, 488, 8);
+  ctx.fillStyle = 'rgba(33,22,17,0.38)';
+  ctx.fillRect(239, 0, 34, 768);
+  ctx.fillStyle = 'rgba(255,220,165,0.7)';
+  ctx.fillRect(12, 14, 488, 18);
+  return makeDataTexture(canvas, 1, 1, true);
 }
 
 export function createTerracottaPBR() {
@@ -1176,4 +1404,718 @@ export function createWingTexture() {
   bumpMap.needsUpdate = true;
 
   return { map, alphaMap, bumpMap };
+}
+
+/**
+ * Procedural Dhaka street posters ("TO-LET", Dengue awareness, and "পাত্রী চাই").
+ */
+export function createDhakaPosterTexture(variant = 'tolet') {
+  const cacheKey = `poster:${variant}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const w = 256;
+  const h = 320;
+  const rng = createRng(variant.length * 913 + 77);
+  const [c, ctx] = createCanvas(w, h);
+
+  if (variant === 'dengue') {
+    ctx.fillStyle = '#f4d03f';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(16, 16, w - 32, 130);
+    ctx.strokeStyle = '#7f1d1d';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(16, 16, w - 32, h - 32);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 44px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ডেঙ্গু প্রতিরোধে এগিয়ে আসুন', w / 2, 82);
+
+    // Crossed-out mosquito badge
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(w / 2, 275, 78, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#1f2937';
+    ctx.beginPath();
+    ctx.ellipse(w / 2, 275, 36, 14, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - 54, 222);
+    ctx.lineTo(w / 2 + 54, 328);
+    ctx.stroke();
+
+    ctx.fillStyle = '#18181b';
+    ctx.font = '700 44px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('টবে পানি জমাবেন না!', w / 2, 430);
+    ctx.fillStyle = '#991b1b';
+    ctx.font = '700 32px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('৩ দিনে ১ দিন জমানো পানি ফেলুন', w / 2, 505);
+    ctx.fillStyle = '#14532d';
+    ctx.font = '700 28px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('সচেতন নাগরিক সমাজ • ঢাকা', w / 2, 575);
+  } else if (variant === 'patri') {
+    ctx.fillStyle = '#f8efe0';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#9f1239';
+    ctx.fillRect(20, 22, w - 40, 128);
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(20, 22, w - 40, h - 44);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 72px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('পাত্রী চাই', w / 2, 86);
+
+    ctx.fillStyle = '#1e293b';
+    ctx.font = '700 38px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('মশা-মুক্ত বাসা ও', w / 2, 240);
+    ctx.fillText('র‍্যাকেট চালাতে দক্ষ পাত্রী আবশ্যক', w / 2, 305);
+    ctx.fillStyle = '#b91c1c';
+    ctx.font = '700 34px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('সৎ ও ভদ্র ঘটক যোগাযোগ করুন', w / 2, 395);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(46, 468, w - 92, 92);
+    ctx.fillStyle = '#fde047';
+    ctx.font = '700 34px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('মোবা: ০১৭XX-মশামুক্ত', w / 2, 514);
+  } else {
+    // Classic Dhaka "TO-LET" wall flyer
+    ctx.fillStyle = '#f3f1e8';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(18, 18, w - 36, 152);
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(18, 18, w - 36, h - 36);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 88px Arial, sans-serif';
+    ctx.fillText('TO-LET', w / 2, 96);
+
+    ctx.fillStyle = '#111827';
+    ctx.font = '700 40px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ছাদ সংলগ্ন ফ্ল্যাট ভাড়া হবে', w / 2, 236);
+
+    ctx.fillStyle = '#b91c1c';
+    ctx.font = '700 42px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ব্যাচেলর ও মশা', w / 2, 318);
+    ctx.fillText('ভাড়া দেওয়া হয় না!', w / 2, 378);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 30px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('সকাল-সন্ধ্যা কয়েল ফ্রি', w / 2, 456);
+
+    // Tear-off phone tabs
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3;
+    for (let t = 0; t < 4; t++) {
+      const tx = 28 + t * 114;
+      ctx.strokeRect(tx, 520, 108, 92);
+      ctx.fillStyle = '#1e293b';
+      ctx.font = 'bold 20px Arial, sans-serif';
+      ctx.fillText('018XX', tx + 54, 566);
+    }
+  }
+
+  // Subtle weathered paper spots & masking tape strips at top corners
+  for (let i = 0; i < 350; i++) {
+    ctx.fillStyle = `rgba(60,46,30,${rng() * 0.1})`;
+    ctx.fillRect(rng() * w, rng() * h, 3 + rng() * 10, 2 + rng() * 6);
+  }
+  ctx.fillStyle = 'rgba(222,206,162,0.85)';
+  ctx.save();
+  ctx.translate(48, 22);
+  ctx.rotate(-0.45);
+  ctx.fillRect(-38, -12, 76, 24);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(w - 48, 22);
+  ctx.rotate(0.45);
+  ctx.fillRect(-38, -12, 76, 24);
+  ctx.restore();
+
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(`poster:${variant}`, tex);
+  return tex;
+}
+
+/**
+ * Green Reflective Bangladesh Highway / Neighborhood Overhead Gantry Sign Texture.
+ */
+export function createHighwayAreaSignTexture(titleBn, subEn) {
+  const cacheKey = `highway:${titleBn}:${subEn}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const w = 512;
+  const h = 160;
+  const [c, ctx] = createCanvas(w, h);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#0c6838');
+  grad.addColorStop(1, '#084b28');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#f4f8f5';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(9, 9, w - 18, h - 18);
+
+  ctx.fillStyle = '#f4f8f5';
+  ctx.beginPath();
+  ctx.moveTo(41, 80);
+  ctx.lineTo(66, 56);
+  ctx.lineTo(66, 70);
+  ctx.lineTo(88, 70);
+  ctx.lineTo(88, 90);
+  ctx.lineTo(66, 90);
+  ctx.lineTo(66, 104);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 42px "Hind Siliguri", Arial, sans-serif';
+  ctx.fillText(titleBn, 280, 64);
+
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 17px Arial, sans-serif';
+  ctx.fillText(subEn, 280, 116);
+
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
+}
+
+/**
+ * Crisp illuminated Dhaka Farmgate landmark signs (Ananda Cinema, Movie Posters, Bata, Tailors, Tea Stall, Overbridge Banners).
+ */
+
+export function createFarmgateLandmarkTexture(variant = 'ananda') {
+  const cacheKey = `farmgate:${variant}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const rng = createRng(variant.length * 613 + 91);
+
+  if (variant === 'movie_poster_a' || variant === 'movie_poster_b') {
+    const [c, ctx] = createCanvas(256, 384);
+    const isA = variant === 'movie_poster_a';
+    const grad = ctx.createLinearGradient(0, 0, 0, 384);
+    grad.addColorStop(0, isA ? '#881337' : '#1e3a8a');
+    grad.addColorStop(0.55, isA ? '#d97706' : '#dc2626');
+    grad.addColorStop(1, '#111827');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 384);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 240, 368);
+
+    // Dramatic starburst & silhouettes
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.28)';
+    ctx.beginPath();
+    ctx.arc(128, 150, 78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath();
+    ctx.arc(98, 132, 28, 0, Math.PI * 2);
+    ctx.arc(158, 140, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(72, 162, 112, 86);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 32px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText(isA ? 'ঢাকার রাজপথ' : 'বীর মশা ২.০', 128, 294);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 18px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('চলছে আনন্দ সিনেমায়!', 128, 340);
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  if (variant === 'bridge_banner') {
+    const [c, ctx] = createCanvas(256, 384);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(0, 0, 256, 384);
+    ctx.fillStyle = '#15803d';
+    ctx.fillRect(0, 0, 256, 86);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(0, 298, 256, 86);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(6, 6, 244, 372);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 32px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('পরিচ্ছন্ন ঢাকা', 128, 44);
+    ctx.fillStyle = '#14532d';
+    ctx.font = '700 34px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('মশারি', 128, 165);
+    ctx.fillText('টানিয়ে ঘুমান', 128, 222);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 28px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ডেঙ্গু প্রতিরোধে', 128, 342);
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  const [c, ctx] = createCanvas(512, 128);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (variant === 'ananda') {
+    ctx.fillStyle = '#6f0f1e';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 7;
+    ctx.strokeRect(5, 5, 502, 118);
+    for (let lx = 14; lx < 500; lx += 18) {
+      ctx.fillStyle = lx % 36 === 14 ? '#fef08a' : '#f97316';
+      ctx.beginPath();
+      ctx.arc(lx, 13, 3, 0, Math.PI * 2);
+      ctx.arc(lx, 115, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fde047';
+    ctx.font = '700 42px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('আনন্দ সিনেমা', 256, 52);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 17px Arial, sans-serif';
+    ctx.fillText('ANANDA CINEMA HALL • FARMGATE', 256, 93);
+  } else if (variant === 'bata') {
+    ctx.fillStyle = '#d41c28';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(6, 6, 500, 116);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic bold 58px Georgia, serif';
+    ctx.fillText('Bata', 160, 64);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 28px Arial, sans-serif';
+    ctx.fillText('BAZAR', 345, 46);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 20px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ফার্মগেট শাখা', 345, 88);
+  } else if (variant === 'tailors') {
+    ctx.fillStyle = '#0f3f4c';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#e5c158';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(6, 6, 500, 116);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 33px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('টেইলার্স & ফেব্রিক্স', 256, 51);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '700 17px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('শার্ট • প্যান্ট • ব্লেজার • পাঞ্জাবি', 256, 91);
+  } else {
+    ctx.fillStyle = '#0c5c36';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(6, 6, 500, 116);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 34px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('মামা চা ও নাস্তা কর্ণার', 256, 52);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 17px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('গরম দুধ চা • সিঙ্গারা • ফুচকা', 256, 91);
+  }
+
+  for (let i = 0; i < 80; i++) {
+    ctx.fillStyle = `rgba(0,0,0,${rng() * 0.06})`;
+    ctx.fillRect(rng() * 512, rng() * 128, 2 + rng() * 5, 1);
+  }
+
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
+}
+
+export function createBambooMatTexture(repeatX = 2, repeatY = 2) {
+  const cacheKey = `bamboo:${repeatX}:${repeatY}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const rng = createRng(8821);
+  const [c, ctx] = createCanvas(256, 256);
+  ctx.fillStyle = '#9c7848';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const strip = 16;
+  for (let y = 0; y < 256; y += strip) {
+    for (let x = 0; x < 256; x += strip) {
+      const horiz = ((x + y) / strip) % 2 === 0;
+      ctx.fillStyle = horiz ? '#b58d58' : '#856439';
+      ctx.fillRect(x + 1, y + 1, strip - 2, strip - 2);
+      ctx.fillStyle = 'rgba(42, 26, 12, 0.25)';
+      ctx.fillRect(x, y, strip, 1);
+      ctx.fillRect(x, y, 1, strip);
+    }
+  }
+  for (let i = 0; i < 320; i++) {
+    ctx.fillStyle = `rgba(36,22,10,${rng() * 0.1})`;
+    ctx.fillRect(rng() * 256, rng() * 256, 2 + rng() * 6, 1);
+  }
+  const tex = markCachedTex(makeDataTexture(c, repeatX, repeatY, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
+}
+
+export function createRustyTinTexture(repeatX = 3, repeatY = 2) {
+  const cacheKey = `rustytin:${repeatX}:${repeatY}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const rng = createRng(8834);
+  const [c, ctx] = createCanvas(256, 256);
+  ctx.fillStyle = '#62696f';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let x = 0; x < 256; x += 16) {
+    const g = ctx.createLinearGradient(x, 0, x + 16, 0);
+    g.addColorStop(0, '#444b50');
+    g.addColorStop(0.45, '#7e868c');
+    g.addColorStop(1, '#3d4348');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, 0, 16, 256);
+    if (rng() < 0.7) {
+      ctx.fillStyle = `rgba(128, 58, 28, ${0.22 + rng() * 0.28})`;
+      ctx.fillRect(x + rng() * 5, rng() * 140, 6 + rng() * 8, 45 + rng() * 90);
+    }
+  }
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = `rgba(118, 48, 22, ${rng() * 0.14})`;
+    ctx.fillRect(rng() * 256, rng() * 256, 3 + rng() * 7, 2 + rng() * 5);
+  }
+  const tex = markCachedTex(makeDataTexture(c, repeatX, repeatY, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
+}
+
+export function createLiveCricketTVTexture() {
+  const [c, ctx] = createCanvas(256, 192);
+  const tex = makeDataTexture(c, 1, 1, true);
+  let lastDraw = -1;
+
+  function update(elapsed) {
+    if (lastDraw >= 0 && elapsed - lastDraw < 0.22) return;
+    lastDraw = elapsed;
+
+    // Night stadium backdrop + floodlight glow + green pitch
+    const sky = ctx.createLinearGradient(0, 0, 0, 110);
+    sky.addColorStop(0, '#091529');
+    sky.addColorStop(1, '#1b3556');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 256, 192);
+
+    // Crowd stadium rim
+    ctx.fillStyle = '#263a52';
+    ctx.fillRect(0, 56, 256, 28);
+    ctx.fillStyle = '#1f7a3e';
+    ctx.fillRect(0, 84, 256, 108);
+
+    // Cricket pitch strip
+    ctx.fillStyle = '#c8aa74';
+    ctx.beginPath();
+    ctx.moveTo(106, 94);
+    ctx.lineTo(150, 94);
+    ctx.lineTo(176, 166);
+    ctx.lineTo(80, 166);
+    ctx.closePath();
+    ctx.fill();
+
+    // Moving batsman & bowler animation
+    const swing = Math.sin(elapsed * 4.2);
+    ctx.fillStyle = '#0f6a3c';
+    ctx.fillRect(120 + swing * 4, 118, 10, 20);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(114 + Math.cos(elapsed * 3.1) * 14, 96, 8, 16);
+    // Crease lines & stumps
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(122, 98, 2, 10);
+    ctx.fillRect(126, 98, 2, 10);
+    ctx.fillRect(130, 98, 2, 10);
+
+    // Top LIVE pill
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.92)';
+    ctx.fillRect(8, 8, 66, 22);
+    if (Math.floor(elapsed * 2.5) % 2 === 0) {
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(20, 19, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('LIVE', 29, 19);
+
+    // Highlight SIX badge flash periodically
+    if (Math.floor(elapsed * 0.45) % 4 === 0) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(184, 8, 62, 22);
+      ctx.fillStyle = '#14532d';
+      ctx.font = 'bold 13px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('SIX! 6', 215, 19);
+    }
+
+    // Broadcast Score Ticker Bar at bottom
+    ctx.fillStyle = 'rgba(8, 28, 22, 0.94)';
+    ctx.fillRect(0, 158, 256, 34);
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(0, 158, 52, 34);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BAN', 26, 176);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 14px Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('148/3 (17.2) • LIVE', 62, 176);
+
+    tex.needsUpdate = true;
+  }
+
+  update(0);
+  return { tex, update };
+}
+
+export function createTongStallSignTexture(variant = 'main') {
+  const cacheKey = `tong:${variant}`;
+  if (cachedSignTextures.has(cacheKey)) return cachedSignTextures.get(cacheKey);
+  const rng = createRng(variant.length * 733 + 8803);
+
+  if (variant === 'counter' || variant === 'main') {
+    const [c, ctx] = createCanvas(512, 128);
+    // Painted dark-blue corrugated tin front panel with crisp hand-painted white Bengali lettering
+    ctx.fillStyle = '#143354';
+    ctx.fillRect(0, 0, 512, 128);
+    for (let x = 0; x < 512; x += 14) {
+      ctx.fillStyle = x % 28 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.14)';
+      ctx.fillRect(x, 0, 7, 128);
+    }
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(5, 5, 502, 118);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(8, 8, 496, 22);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 12px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('★ সকাল-সন্ধ্যা টাটকা চা ও আড্ডার আসর ★', 256, 19);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 34px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('মামার চায়ের দোকান', 256, 60);
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = '700 17px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('গরম চা • রুটি • বিস্কুট • কলা • সিঙ্গারা', 256, 99);
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  if (variant === 'price_tea' || variant === 'price_biscuit') {
+    const [c, ctx] = createCanvas(256, 128);
+    ctx.fillStyle = variant === 'price_tea' ? '#7c2d12' : '#0f5132';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(6, 6, 244, 116);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 40px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText(variant === 'price_tea' ? 'চা ১০ টাকা' : 'বিস্কুট ৫ টাকা', 128, 66);
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  if (variant === 'clock') {
+    const [c, ctx] = createCanvas(256, 256);
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(128, 128, 112, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+    ctx.fillStyle = '#111827';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+      ctx.beginPath();
+      ctx.arc(128 + Math.cos(a) * 90, 128 + Math.sin(a) * 90, i % 3 === 0 ? 6 : 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 6:20 PM evening time
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(128, 128);
+    ctx.lineTo(128, 186);
+    ctx.stroke();
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(128, 128);
+    ctx.lineTo(188, 162);
+    ctx.stroke();
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(128, 128);
+    ctx.lineTo(84, 68);
+    ctx.stroke();
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  if (variant === 'sugar_sack') {
+    const [c, ctx] = createCanvas(256, 256);
+    ctx.fillStyle = '#a68255';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 6) {
+      ctx.fillStyle = y % 12 === 0 ? 'rgba(40,24,10,0.14)' : 'rgba(255,235,200,0.08)';
+      ctx.fillRect(0, y, 256, 2);
+    }
+    for (let x = 0; x < 256; x += 6) {
+      ctx.fillStyle = 'rgba(40,24,10,0.10)';
+      ctx.fillRect(x, 0, 2, 256);
+    }
+    ctx.strokeStyle = '#15803d';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(24, 62, 208, 130);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#14532d';
+    ctx.font = '700 48px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('চিনি 1kg', 128, 118);
+    ctx.fillStyle = '#7c2d12';
+    ctx.font = 'bold 20px Arial, sans-serif';
+    ctx.fillText('PURE REFINED SUGAR', 128, 166);
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  if (variant === 'chips_strip') {
+    const [c, ctx] = createCanvas(128, 512);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, 128, 512);
+    const cols = ['#dc2626', '#f59e0b', '#16a34a', '#2563eb', '#db2777'];
+    for (let i = 0; i < 5; i++) {
+      const y = 8 + i * 100;
+      ctx.fillStyle = cols[i];
+      ctx.fillRect(10, y, 108, 90);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(12, y + 2, 104, 86);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 18px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(i % 2 === 0 ? 'CHIPS' : 'BISCUIT', 64, y + 38);
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '700 16px "Hind Siliguri", Arial, sans-serif';
+      ctx.fillText('১০৳', 64, y + 66);
+    }
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  if (variant === 'newspaper') {
+    const [c, ctx] = createCanvas(256, 256);
+    ctx.fillStyle = '#ede6d6';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#7f1d1d';
+    ctx.fillRect(12, 12, 232, 42);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 22px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('দৈনিক ঢাকা বার্তা', 128, 33);
+    ctx.fillStyle = '#111827';
+    ctx.font = '700 18px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText('ঢাকায় এডিস মশার তাণ্ডব!', 128, 74);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(16, 94, 104, 68);
+    ctx.fillStyle = '#334155';
+    for (let y = 96; y < 236; y += 14) {
+      const startX = y < 170 ? 128 : 16;
+      const w = y < 170 ? 110 : 224;
+      ctx.fillRect(startX, y, w * (0.75 + rng() * 0.24), 6);
+    }
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  if (variant === 'shop_pharmacy' || variant === 'shop_mudi' || variant === 'shop_laundry') {
+    const [c, ctx] = createCanvas(512, 192);
+    const bg = variant === 'shop_pharmacy' ? '#0f5132' : variant === 'shop_mudi' ? '#1e3a8a' : '#6b1d2f';
+    const sub = variant === 'shop_pharmacy'
+      ? 'ওষুধ • ফার্স্ট এইড • মশার কয়েল'
+      : variant === 'shop_mudi'
+        ? 'চাল • ডাল • তেল • নিত্যপ্রয়োজনীয়'
+        : 'ইস্ত্রি • ওয়াশ • শার্ট-প্যান্ট সেলাই';
+    const title = variant === 'shop_pharmacy'
+      ? 'বিসমিল্লাহ ফার্মেসি'
+      : variant === 'shop_mudi'
+        ? 'মায়ের দোয়া মুদি দোকান'
+        : 'ঢাকা লন্ড্রি ও টেইলার্স';
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 176);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 44px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText(title, 256, 76);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 24px "Hind Siliguri", Arial, sans-serif';
+    ctx.fillText(sub, 256, 138);
+    const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+    cachedSignTextures.set(cacheKey, tex);
+    return tex;
+  }
+
+  const [c, ctx] = createCanvas(512, 256);
+  ctx.fillStyle = '#0f3d2c';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, 492, 236);
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillRect(16, 16, 480, 56);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fef08a';
+  ctx.font = '700 32px "Hind Siliguri", Arial, sans-serif';
+  ctx.fillText('বিসমিল্লাহ স্টোর & ভ্যারাইটি', 256, 46);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 30px "Hind Siliguri", Arial, sans-serif';
+  ctx.fillText('চা খাইতে খাইতে দেশ উদ্ধার!', 256, 132);
+  ctx.fillStyle = '#fde047';
+  ctx.font = '700 26px "Hind Siliguri", Arial, sans-serif';
+  ctx.fillText('ঠাণ্ডা পানীয় • পান-সুপারি • কেক', 256, 198);
+  const tex = markCachedTex(makeDataTexture(c, 1, 1, true));
+  cachedSignTextures.set(cacheKey, tex);
+  return tex;
 }
